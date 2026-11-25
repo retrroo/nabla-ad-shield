@@ -37,6 +37,7 @@ const ytMainSrc = read('scripts/youtube_main_world.js');
 const adaptersSrc = read('scripts/site_adapters.js');
 const adaptersCode = stripComments(adaptersSrc);
 const { runDOMSafetyTests } = require('./dom-safety.test');
+const { runPopupShieldTests } = require('./popup-shield.test');
 
 let passed = 0;
 let failed = 0;
@@ -307,13 +308,16 @@ test('8.3 manifest.json has no unused scripting permission (Purple Potassium gua
   );
 });
 
-// Run functional behavioral DOM safety simulation suite
-runDOMSafetyTests().then(() => {
-  console.log(`\nAll suites completed. Static/schema: ${passed} passed, ${failed} failed.\n`);
-  if (failed > 0) {
+// Run functional behavioral DOM safety & popup shield simulation suites
+runDOMSafetyTests()
+  .then(() => runPopupShieldTests())
+  .then(() => {
+    console.log(`\nAll suites completed. Static/schema: ${passed} passed, ${failed} failed.\n`);
+    if (failed > 0) {
+      process.exit(1);
+    }
+  })
+  .catch((err) => {
+    console.error(`\nFunctional test suite failure: ${err.message}`);
     process.exit(1);
-  }
-}).catch((err) => {
-  console.error(`\nDOM safety test failure: ${err.message}`);
-  process.exit(1);
-});
+  });

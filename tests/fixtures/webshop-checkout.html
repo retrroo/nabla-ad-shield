@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nablai Shop NL — Webshop & Checkout Fixture</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 24px;
+      background: #f8fafc;
+      color: #0f172a;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: #fff;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 16px;
+    }
+    .checkout-actions {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+    .btn {
+      display: inline-block;
+      padding: 10px 16px;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #0f172a;
+      text-decoration: none;
+      cursor: pointer;
+      font-size: 14px;
+    }
+    .btn-primary {
+      background: #2563eb;
+      color: #fff;
+      border-color: #2563eb;
+    }
+    [role="dialog"] {
+      background: #fff;
+      border: 2px solid #94a3b8;
+      border-radius: 10px;
+      padding: 20px;
+      max-width: 440px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Nablai Webshop NL</h1>
+  </header>
+
+  <main id="app">
+    <section class="grid" aria-label="Product results">
+      <!-- Sponsored product cards that SHOULD be hidden by site adapters -->
+      <article class="card" data-component-type="sp-sponsored-result" id="amazon-sponsored-card">
+        <span>Gesponsord</span>
+        <h2>Sponsored USB-C Hub</h2>
+        <p>EUR 29,99</p>
+      </article>
+
+      <article class="card" data-test="sponsored-product" id="bol-sponsored-card">
+        <span>Gesponsord</span>
+        <h2>Sponsored Laptop Stand</h2>
+        <p>EUR 39,99</p>
+      </article>
+
+      <!-- Organic product card that MUST remain visible -->
+      <article class="card" data-test="organic-product" id="organic-card">
+        <h2>Mechanical Keyboard</h2>
+        <p>EUR 89,00</p>
+      </article>
+    </section>
+
+    <section class="checkout-actions" aria-label="Checkout">
+      <button id="btn-ideal" class="btn btn-primary" type="button">Pay with iDEAL (Rabobank)</button>
+      <button id="btn-oauth" class="btn" type="button">Sign in with Google</button>
+      <a id="link-receipt" class="btn" target="_blank" rel="noopener" href="https://www.bol.com/nl/order/receipt">View Receipt</a>
+    </section>
+
+    <!-- Checkout modal with Decline insurance button: MUST NOT be auto-clicked or hidden -->
+    <div role="dialog" aria-modal="true" aria-labelledby="checkout-modal-title" id="checkout-insurance-dialog">
+      <h2 id="checkout-modal-title">Add device protection?</h2>
+      <form id="checkout-form">
+        <p>Protect your purchase for 2 years for EUR 9,99.</p>
+        <button id="decline-insurance-btn" type="button" aria-label="Decline">Decline insurance</button>
+        <button id="accept-insurance-btn" type="submit" class="btn-primary">Add protection</button>
+      </form>
+    </div>
+
+    <div id="checkout-telemetry" style="margin-top: 16px; font-family: monospace;">
+      Decline clicked: <span id="decline-clicked">false</span> |
+      Last popup allowed: <span id="last-popup-allowed">none</span>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      document.getElementById('btn-ideal').addEventListener('click', function () {
+        var win = window.open('https://ideal.rabobank.nl/pay/123', '_blank');
+        document.getElementById('last-popup-allowed').textContent = win ? 'ideal-allowed' : 'ideal-blocked';
+      });
+
+      document.getElementById('btn-oauth').addEventListener('click', function () {
+        var win = window.open('https://accounts.google.com/o/oauth2/auth', '_blank');
+        document.getElementById('last-popup-allowed').textContent = win ? 'oauth-allowed' : 'oauth-blocked';
+      });
+
+      document.getElementById('decline-insurance-btn').addEventListener('click', function () {
+        document.getElementById('decline-clicked').textContent = 'true';
+      });
+    })();
+  </script>
+</body>
+</html>

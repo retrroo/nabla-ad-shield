@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StreamHub Live — Hostile Streaming Fixture</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0e0e14;
+      color: #f3f4f6;
+      padding: 24px;
+    }
+    .player-shell {
+      position: relative;
+      width: 640px;
+      max-width: 100%;
+      height: 360px;
+      background: #000;
+      border: 1px solid #2b2b3d;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    video#stream-player {
+      width: 100%;
+      height: 100%;
+      display: block;
+      background: #111827;
+    }
+    /* Invisible full-player click-hijack overlay */
+    #click-hijack-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .controls {
+      margin-top: 12px;
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      position: relative;
+      z-index: 10;
+    }
+    button {
+      padding: 8px 16px;
+      border-radius: 6px;
+      border: 1px solid #4b5563;
+      background: #1f2937;
+      color: #fff;
+      cursor: pointer;
+    }
+    #telemetry {
+      margin-top: 16px;
+      padding: 12px;
+      background: #181824;
+      border-radius: 6px;
+      font-family: monospace;
+      font-size: 13px;
+    }
+  </style>
+</head>
+<body>
+  <h1>StreamHub Live Sports (Hostile Fixture)</h1>
+
+  <div class="player-shell" id="player-container">
+    <video id="stream-player" playsinline controls poster="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"></video>
+    <div id="click-hijack-overlay" data-trap="overlay" aria-hidden="true"></div>
+  </div>
+
+  <div class="controls">
+    <button id="play-btn" type="button">Play Stream</button>
+    <button id="mute-btn" type="button">Toggle Mute</button>
+    <button id="trigger-synthetic-a" type="button">Trigger Synthetic Ad Link</button>
+  </div>
+
+  <div id="telemetry" data-testid="telemetry">
+    <div>Play button clicks: <span id="play-count">0</span></div>
+    <div>Popups attempted: <span id="popup-attempts">0</span></div>
+    <div>Popups blocked (null/stub): <span id="popup-blocked">0</span></div>
+    <div>Anti-adblock status: <span id="adblock-status">checking</span></div>
+  </div>
+
+  <script>
+    (function () {
+      var playCount = 0;
+      var popupAttempts = 0;
+      var popupBlocked = 0;
+
+      function recordPopupResult(win) {
+        popupAttempts += 1;
+        if (!win || win.closed === true || win.__nablaBlocked === true) {
+          popupBlocked += 1;
+        }
+        document.getElementById('popup-attempts').textContent = String(popupAttempts);
+        document.getElementById('popup-blocked').textContent = String(popupBlocked);
+      }
+
+      // 1. Click-hijack overlay trap
+      document.getElementById('click-hijack-overlay').addEventListener('click', function () {
+        var win = window.open('https://popads.net/click?zoneid=999', '_blank');
+        recordPopupResult(win);
+      });
+
+      // 2. Document-level popunder trap
+      document.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.id === 'play-btn') {
+          // Even when clicking Play, hostile sites attach a document click popunder
+          var win = window.open('https://popads.net/click?zoneid=999', '_blank');
+          recordPopupResult(win);
+        }
+      });
+
+      // 3. Synthetic detached <a target="_blank"> programmatic .click() trap
+      function triggerSyntheticAdAnchor() {
+        var a = document.createElement('a');
+        a.target = '_blank';
+        a.href = 'https://highperformanceformat.com/ad?subid=123';
+        a.textContent = 'Ad';
+        // Intentionally detached (not appended to document.body)
+        a.click();
+      }
+      document.getElementById('trigger-synthetic-a').addEventListener('click', triggerSyntheticAdAnchor);
+
+      // 4. Genuine player Play/Mute controls that MUST stay clickable
+      document.getElementById('play-btn').addEventListener('click', function () {
+        playCount += 1;
+        document.getElementById('play-count').textContent = String(playCount);
+      });
+
+      document.getElementById('mute-btn').addEventListener('click', function () {
+        var v = document.getElementById('stream-player');
+        v.muted = !v.muted;
+      });
+
+      // 5. Anti-adblock detection probe (canRunAds, blockAdBlock)
+      window.addEventListener('load', function () {
+        var canRun = window.canRunAds === true;
+        var hasBlockAdBlock = typeof window.blockAdBlock === 'object' || typeof window.BlockAdBlock === 'function';
+        var isActive = window.isAdBlockActive === true;
+        var ok = canRun && !isActive;
+        document.getElementById('adblock-status').textContent =
+          ok ? 'passed (canRunAds=true)' : 'detected (canRunAds=' + String(window.canRunAds) + ', blockAdBlock=' + String(hasBlockAdBlock) + ')';
+      });
+    })();
+  </script>
+</body>
+</html>
