@@ -1180,12 +1180,41 @@
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
 
-    let candidates;
+    const candidateSet = new Set();
     try {
-      candidates = document.querySelectorAll('div, a, span, ins, section');
+      // Fast targeted scan: body children, media-player siblings/ancestors, and inline-styled overlays
+      const bodyKids = document.body.children || [];
+      for (let i = 0; i < bodyKids.length; i++) candidateSet.add(bodyKids[i]);
+
+      const mediaNodes = [
+        ...Array.from(document.querySelectorAll('video')),
+        ...Array.from(document.querySelectorAll('iframe'))
+      ];
+      for (let i = 0; i < mediaNodes.length; i++) {
+        let p = mediaNodes[i].parentElement || mediaNodes[i].parentNode;
+        for (let depth = 0; depth < 2 && p && p.children; depth++) {
+          for (let j = 0; j < p.children.length; j++) candidateSet.add(p.children[j]);
+          p = p.parentElement || p.parentNode;
+        }
+      }
+
+      const inlineStyled = document.querySelectorAll(
+        '[style*="z-index"], [style*="fixed"], [style*="absolute"], [style*="opacity"]'
+      );
+      for (let i = 0; i < inlineStyled.length; i++) candidateSet.add(inlineStyled[i]);
+
+      // Small pages / minimal test DOM fallback
+      if (candidateSet.size < 40) {
+        const allSmall = document.querySelectorAll('div, a, span, ins, section');
+        if (allSmall.length <= 150) {
+          for (let i = 0; i < allSmall.length; i++) candidateSet.add(allSmall[i]);
+        }
+      }
     } catch (e) {
       return;
     }
+
+    const candidates = Array.from(candidateSet);
 
     for (let i = 0; i < candidates.length; i++) {
       const el = candidates[i];
@@ -1259,14 +1288,14 @@
     }
   }
 
-  let overlayRafPending = false;
+  let overlayTimer = null;
   function startOverlayNeutralizer() {
     neutralizeClickHijackOverlays();
     try {
       const root = document.body || document.documentElement;
       if (!root || typeof MutationObserver !== 'function') return;
       const observer = new MutationObserver((mutations) => {
-        if (overlayRafPending || isShieldDisabled()) return;
+        if (overlayTimer || isShieldDisabled()) return;
         let added = false;
         for (let i = 0; i < mutations.length; i++) {
           const nodes = mutations[i].addedNodes || [];
@@ -1279,13 +1308,10 @@
           if (added) break;
         }
         if (!added) return;
-        overlayRafPending = true;
-        const schedule =
-          typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
-        schedule(() => {
-          overlayRafPending = false;
+        overlayTimer = setTimeout(() => {
+          overlayTimer = null;
           neutralizeClickHijackOverlays();
-        });
+        }, 350);
       });
       observer.observe(root, { childList: true, subtree: true });
     } catch (e) {}

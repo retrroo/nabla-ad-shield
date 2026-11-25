@@ -265,12 +265,29 @@
     const vw = window.innerWidth || 1280;
     const vh = window.innerHeight || 720;
 
-    let candidates;
+    const candidateSet = new Set();
     try {
-      candidates = document.querySelectorAll('div, a, span, ins, section');
+      const bodyKids = document.body.children || [];
+      for (let i = 0; i < bodyKids.length; i++) candidateSet.add(bodyKids[i]);
+
+      const mediaNodes = document.querySelectorAll('video, iframe');
+      for (let i = 0; i < mediaNodes.length; i++) {
+        let p = mediaNodes[i].parentElement || mediaNodes[i].parentNode;
+        for (let depth = 0; depth < 2 && p && p.children; depth++) {
+          for (let j = 0; j < p.children.length; j++) candidateSet.add(p.children[j]);
+          p = p.parentElement || p.parentNode;
+        }
+      }
+
+      const inlineStyled = document.querySelectorAll(
+        '[style*="z-index"], [style*="fixed"], [style*="absolute"], [style*="opacity"]'
+      );
+      for (let i = 0; i < inlineStyled.length; i++) candidateSet.add(inlineStyled[i]);
     } catch (e) {
       return;
     }
+
+    const candidates = Array.from(candidateSet);
 
     for (let i = 0; i < candidates.length; i++) {
       const el = candidates[i];
@@ -471,8 +488,8 @@
     '#pg-reject-all-link,' +
     '.pg-reject-all-link,' +
     '#fides-reject-all-button,' +
-    '.fast-cmp-home-refuse:not(.fast-cmp-container-paywall *),' +
-    '#fast-cmp-home-refuse:not(.fast-cmp-container-paywall *),' +
+    '.fast-cmp-home-refuse,' +
+    '#fast-cmp-home-refuse,' +
     'button.cc-nb-reject';
 
   // Known dedicated CMP root containers (never page layout wrappers)
@@ -699,6 +716,9 @@
 
   function isPaidUpsellButton(btn) {
     if (!btn) return false;
+    try {
+      if (btn.closest && btn.closest('.fast-cmp-container-paywall')) return true;
+    } catch (e) {}
     const label = `${btn.textContent || ''} ${btn.getAttribute ? btn.getAttribute('aria-label') || '' : ''}`;
     return PAID_UPSELL_BUTTON_REGEX.test(label);
   }
@@ -729,7 +749,7 @@
       );
       for (let j = 0; j < buttons.length; j++) {
         const btn = buttons[j];
-        if (!isClickableVisible(btn)) continue;
+        if (!isClickableVisible(btn) || isPaidUpsellButton(btn)) continue;
 
         const rawText = (btn.textContent || btn.value || '').trim().replace(/\s+/g, ' ');
         const ariaLabel = (btn.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');

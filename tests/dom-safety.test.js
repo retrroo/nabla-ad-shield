@@ -747,6 +747,106 @@ async function runDOMSafetyTests() {
     assert.strictEqual(confirmBtn.clicked, true, 'Step 2: Funding Choices Confirm choices should be clicked');
   });
 
+  await testCase('4.5 DPG PrivacyGate 2.0 Shadow DOM clicks #pg-reject-btn and NEVER clicks paid upsell button', async () => {
+    const { doc, win } = createDOMEnvironment({ url: 'https://www.nu.nl/' });
+
+    const pgHost = doc.createElement('div');
+    pgHost.id = 'pg-dom-shadow-host';
+    const shadow = pgHost.attachShadow({ mode: 'open' });
+
+    // Paid upsell decoy placed BEFORE genuine reject button
+    const upsellBtn = doc.createElement('button');
+    upsellBtn.className = 'pg-reject-btn';
+    upsellBtn.textContent = 'Weigeren en advertentievrij abonnement afsluiten';
+    upsellBtn.setRect(220, 40);
+    shadow.appendChild(upsellBtn);
+
+    const freeRejectBtn = doc.createElement('button');
+    freeRejectBtn.id = 'pg-reject-btn';
+    freeRejectBtn.textContent = 'Alles weigeren';
+    freeRejectBtn.setRect(140, 40);
+    shadow.appendChild(freeRejectBtn);
+
+    doc.body.appendChild(pgHost);
+
+    vm.runInNewContext(cosmeticCode, win);
+    await new Promise(r => setImmediate(r));
+
+    assert.strictEqual(upsellBtn.clicked, false, 'Paid upsell button must NEVER be clicked');
+    assert.strictEqual(freeRejectBtn.clicked, true, 'Genuine DPG Shadow DOM #pg-reject-btn should be clicked');
+  });
+
+  await testCase('4.6 Same-origin FastCMP about:blank iframe (#fast-cmp-iframe) clicks reject inside contentDocument', async () => {
+    const { doc, win } = createDOMEnvironment({ url: 'https://www.w3schools.com/' });
+
+    const cmpIframe = doc.createElement('iframe');
+    cmpIframe.id = 'fast-cmp-iframe';
+    cmpIframe.setAttribute('src', 'about:blank');
+    cmpIframe.setRect(600, 400);
+
+    const innerDoc = new MockDocument();
+    const refuseBtn = innerDoc.createElement('button');
+    refuseBtn.className = 'fast-cmp-home-refuse';
+    refuseBtn.textContent = 'Reject all';
+    refuseBtn.setRect(120, 36);
+    innerDoc.body.appendChild(refuseBtn);
+    cmpIframe.contentDocument = innerDoc;
+
+    doc.body.appendChild(cmpIframe);
+
+    vm.runInNewContext(cosmeticCode, win);
+    await new Promise(r => setImmediate(r));
+
+    assert.strictEqual(refuseBtn.clicked, true, 'FastCMP reject button inside same-origin iframe should be clicked');
+  });
+
+  await testCase('4.7 Sourcepoint .message-container is ignored on non-Sourcepoint chat apps but works in Sourcepoint subframe', async () => {
+    // Non-Sourcepoint chat/webmail iframe must NEVER be touched
+    {
+      const { doc, win } = createDOMEnvironment({ url: 'https://app.slack.com/client' });
+      win.top = {}; // simulate iframe
+
+      const chatContainer = doc.createElement('div');
+      chatContainer.className = 'message-container';
+      chatContainer.setRect(600, 400);
+      chatContainer.textContent = 'Message thread about cookie policy discussion.';
+
+      const declineCallBtn = doc.createElement('button');
+      declineCallBtn.textContent = 'Decline';
+      declineCallBtn.setRect(100, 36);
+      chatContainer.appendChild(declineCallBtn);
+      doc.body.appendChild(chatContainer);
+
+      vm.runInNewContext(cosmeticCode, win);
+      await new Promise(r => setImmediate(r));
+
+      assert.strictEqual(declineCallBtn.clicked, false, 'Non-Sourcepoint .message-container must NEVER be clicked');
+    }
+
+    // Verified Sourcepoint subframe IS handled
+    {
+      const { doc, win } = createDOMEnvironment({ url: 'https://cdn.privacy-mgmt.com/index.html?message_id=123' });
+      win.top = {}; // simulate cross-origin CMP iframe
+
+      const spContainer = doc.createElement('div');
+      spContainer.className = 'message-container';
+      spContainer.setRect(500, 320);
+      spContainer.textContent = 'We value your privacy and use cookies to enhance your experience.';
+
+      const spRejectBtn = doc.createElement('button');
+      spRejectBtn.className = 'sp_choice_type_13';
+      spRejectBtn.textContent = 'Reject all';
+      spRejectBtn.setRect(130, 38);
+      spContainer.appendChild(spRejectBtn);
+      doc.body.appendChild(spContainer);
+
+      vm.runInNewContext(cosmeticCode, win);
+      await new Promise(r => setImmediate(r));
+
+      assert.strictEqual(spRejectBtn.clicked, true, 'Sourcepoint subframe reject button should be clicked');
+    }
+  });
+
   // 5. Heuristic AI Protection of modals, forms, SPA roots, head/download containers vs genuine 300x250 ad iframes
   await testCase('5.1 Heuristic AI NEVER collapses dialogs, forms, SPA roots, or head/download containers', async () => {
     const { doc, win } = createDOMEnvironment({ url: 'https://app-service.com/dashboard' });

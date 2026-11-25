@@ -228,21 +228,30 @@ test('6.1 YouTube shield NEVER forces video.muted = true (zero muted-video regre
   assert(ytMainSrc.includes('clearPersistentMute'), 'youtube_main_world.js must clear stale yt-player-volume mute');
 });
 
-test('6.2 General content scripts exclude YouTube completely in manifest.json', () => {
-  const generalEntry = manifest.content_scripts.find((c) => c.matches.includes('<all_urls>'));
-  assert(generalEntry, 'Missing general <all_urls> content_scripts entry');
-  assert(
-    (generalEntry.exclude_matches || []).includes('*://*.youtube.com/*'),
-    'manifest.json must exclude *://*.youtube.com/* from general content scripts'
+test('6.2 All <all_urls> content scripts exclude YouTube completely and register site_adapters + popup_shield_main', () => {
+  const generalEntries = manifest.content_scripts.filter((c) => c.matches.includes('<all_urls>'));
+  assert(generalEntries.length >= 2, 'Expected both MAIN-world and isolated-world <all_urls> content_scripts entries');
+
+  for (const entry of generalEntries) {
+    assert(
+      (entry.exclude_matches || []).includes('*://*.youtube.com/*'),
+      `manifest.json <all_urls> entry (${(entry.js || []).join(',')}) must exclude *://*.youtube.com/*`
+    );
+    assert(
+      (entry.exclude_matches || []).includes('*://*.youtube-nocookie.com/*'),
+      `manifest.json <all_urls> entry (${(entry.js || []).join(',')}) must exclude *://*.youtube-nocookie.com/*`
+    );
+  }
+
+  const isolatedEntry = generalEntries.find((c) => c.world !== 'MAIN' && (c.js || []).includes('scripts/site_adapters.js'));
+  assert(isolatedEntry, 'manifest.json must register scripts/site_adapters.js in isolated-world <all_urls> entry');
+
+  const mainPopupEntry = generalEntries.find(
+    (c) => c.world === 'MAIN' && (c.js || []).includes('scripts/popup_shield_main.js')
   );
-  assert(
-    (generalEntry.exclude_matches || []).includes('*://*.youtube-nocookie.com/*'),
-    'manifest.json must exclude *://*.youtube-nocookie.com/* from general content scripts'
-  );
-  assert(
-    generalEntry.js.includes('scripts/site_adapters.js'),
-    'manifest.json must register scripts/site_adapters.js'
-  );
+  assert(mainPopupEntry, 'manifest.json must register scripts/popup_shield_main.js in MAIN-world <all_urls> entry');
+  assert.strictEqual(mainPopupEntry.run_at, 'document_start', 'popup_shield_main.js must run at document_start');
+  assert.strictEqual(mainPopupEntry.all_frames, true, 'popup_shield_main.js must run in all_frames for streaming embeds');
 });
 
 // --- Group 7: Modular Site-Adapter Registry ---
