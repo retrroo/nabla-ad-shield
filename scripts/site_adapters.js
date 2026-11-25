@@ -210,7 +210,7 @@
     },
     {
       id: 'eu-news',
-      matches: (h) => /^(?:www\.)?(?:nu\.nl|ad\.nl|telegraaf\.nl|tweakers\.net|volkskrant\.nl|trouw\.nl|parool\.nl|bbc\.(?:com|co\.uk)|theguardian\.com)$/.test(h),
+      matches: (h) => /^(?:www\.)?(?:nu\.nl|ad\.nl|telegraaf\.nl|tweakers\.net|volkskrant\.nl|trouw\.nl|parool\.nl|nos\.nl|rtl\.nl|buienradar\.nl|bbc\.(?:com|co\.uk)|theguardian\.com)$/.test(h),
       // High-traffic Dutch & European news ad slots
       // Strictly excludes article content, video player containers, and CMP cookie dialogs
       css: `
@@ -218,6 +218,12 @@
         [data-slot="billboard"],
         [data-slot="leaderboard"],
         [data-slot="halfpage"],
+        [data-advert-orig-id],
+        [data-advert-slot-state],
+        .banner__slot[data-advert-orig-id],
+        .sponsored-actions,
+        #sterad-container,
+        .br-ad-slot,
         div[id^="ad-position-"],
         div[id^="ad-container-"],
         div[id^="dpg-ad-"],
