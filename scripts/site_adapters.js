@@ -31,10 +31,14 @@
     {
       id: 'x-twitter',
       matches: (h) => h === 'x.com' || h.endsWith('.x.com') || h === 'twitter.com' || h.endsWith('.twitter.com'),
-      // Surgical promoted-tweet hiding only; never touches root layout wrappers or modals
+      // Surgical promoted-tweet, trend, and suggested account hiding; never touches root layout wrappers or modals
       css: `
         [data-testid="cellInnerDiv"]:has([data-testid="placementTracking"]),
-        [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid="promotedIndicator"]) {
+        [data-testid="cellInnerDiv"]:has(article[data-testid="tweet"] [data-testid="promotedIndicator"]),
+        [data-testid="trend"]:has([data-testid="promotedIndicator"]),
+        [data-testid="trend"]:has([data-testid="placementTracking"]),
+        [data-testid="sidebarColumn"] [data-testid="placementTracking"],
+        div[data-testid="cellInnerDiv"]:has([data-testid="UserCell"] [data-testid="promotedIndicator"]) {
           display: none !important;
           height: 0 !important;
           overflow: hidden !important;
@@ -42,7 +46,21 @@
         }
       `,
       onInit: (report, registerCleanup) => {
-        const AD_BADGE_LABELS = new Set(['Ad', 'Promoted', 'Gesponsord', 'Anzeige', 'Sponsorisé', 'Promocionado']);
+        const AD_BADGE_LABELS = new Set([
+          'Ad',
+          'Promoted',
+          'Gesponsord',
+          'Anzeige',
+          'Sponsorisé',
+          'Promocionado',
+          'Sponsorizzato',
+          'Patrocinado',
+          'Promovido',
+          'Promowane',
+          'Sponsorlu',
+          'Advertentie',
+          'Publicidad'
+        ]);
         const hiddenCells = new WeakSet();
 
         function scanPromotedTweets() {
@@ -104,11 +122,17 @@
     {
       id: 'reddit',
       matches: (h) => h === 'reddit.com' || h.endsWith('.reddit.com'),
+      // Shreddit and legacy promoted web-components; preserves comment trees and user submissions
       css: `
         shreddit-ad-post,
         shreddit-comments-page-ad,
         shreddit-async-loader[bundlename="feed_ad"],
         shreddit-async-loader[bundlename="sidebar_ad"],
+        shreddit-async-loader[bundlename="comment_ad"],
+        shreddit-async-loader[bundlename="frontpage_ad"],
+        shreddit-dynamic-ad-link,
+        div[data-testid="shreddit-ad-post"],
+        div[data-adclicklocation],
         .promotedlink,
         [data-testid="ad-frame"] {
           display: none !important;
@@ -122,13 +146,110 @@
     {
       id: 'twitch',
       matches: (h) => h === 'twitch.tv' || h.endsWith('.twitch.tv'),
-      // Display banners only — never touches Twitch video player or chat
+      // Display banners and side-nav slots only — strictly avoids live stream player and chat
       css: `
         .stream-display-ad__container,
         [data-a-target="video-ad-banner"],
-        .channel-leaderboard-header-rotating__users--ad {
+        [data-a-target="video-ad-label"],
+        div[data-test-selector="ad-banner-default-merchant"],
+        div[data-a-target="side-nav-ad"],
+        .channel-leaderboard-header-rotating__users--ad,
+        .side-nav-ad-slot,
+        .top-nav__ad-container {
           display: none !important;
           height: 0 !important;
+          overflow: hidden !important;
+          pointer-events: none !important;
+        }
+      `
+    },
+    {
+      id: 'amazon',
+      matches: (h) => /^(?:www\.)?amazon\.(?:com|co\.uk|de|nl|fr|es|it|ca|com\.be)$/.test(h) || h.endsWith('.amazon.com'),
+      // Surgical sponsored product search cards and promo banners
+      // Strictly preserves checkout, product detail (#dp), buy box, cart, and modals (.a-modal, .a-popover)
+      css: `
+        [data-component-type="sp-sponsored-result"],
+        div[data-component-type="s-sponsored-carousel"],
+        div[data-component-type="s-sponsored-heading"],
+        div[data-component-type="sp-sponsored-brands"],
+        .s-result-item:has(.puis-sponsored-label-text),
+        .s-result-item:has([aria-label="View Sponsored information or leave ad feedback"]),
+        #ad-creative-details,
+        #nav-ad,
+        div[id^="ad-desktop-"],
+        div[id^="ad-mobile-"] {
+          display: none !important;
+          height: 0 !important;
+          min-height: 0 !important;
+          overflow: hidden !important;
+          pointer-events: none !important;
+        }
+      `
+    },
+    {
+      id: 'bol-com',
+      matches: (h) => h === 'bol.com' || h.endsWith('.bol.com'),
+      // Sponsored products and promo rails; never touches basket, checkout, or login modals
+      css: `
+        [data-test="sponsored-product"],
+        [data-test="sponsored-products"],
+        [data-test="sponsored-slot"],
+        li.product-item--sponsored,
+        div.product-item--sponsored,
+        div[data-component="advertisement"],
+        div[data-test="ad-banner"],
+        .sponsored-products-slot,
+        .hit-item--sponsored {
+          display: none !important;
+          height: 0 !important;
+          min-height: 0 !important;
+          overflow: hidden !important;
+          pointer-events: none !important;
+        }
+      `
+    },
+    {
+      id: 'eu-news',
+      matches: (h) => /^(?:www\.)?(?:nu\.nl|ad\.nl|telegraaf\.nl|tweakers\.net|volkskrant\.nl|trouw\.nl|parool\.nl|bbc\.(?:com|co\.uk)|theguardian\.com)$/.test(h),
+      // High-traffic Dutch & European news ad slots
+      // Strictly excludes article content, video player containers, and CMP cookie dialogs
+      css: `
+        .sanoma-ad,
+        [data-slot="billboard"],
+        [data-slot="leaderboard"],
+        [data-slot="halfpage"],
+        div[id^="ad-position-"],
+        div[id^="ad-container-"],
+        div[id^="dpg-ad-"],
+        .fjs-advertisement,
+        div[id^="banner-header-"],
+        div[id^="banner-content-"],
+        div[id^="banner-rectangle-"],
+        #banner_top,
+        #banner_right,
+        .adHolder,
+        [data-testid="ad-unit"],
+        .dotcom-ad,
+        #bbccom_adsense_frame,
+        div[id^="ad-slot-"],
+        .ad-slot-container,
+        .top-banner-ad-container,
+        [data-name="top-above-nav"],
+        .article--sponsored,
+        .article--partnercontent,
+        li:has(.label--sponsored),
+        aside.commercial-box,
+        [data-component="ad"],
+        [data-element="advertisement"],
+        [data-module="advertisement"],
+        .promotedContent,
+        .trackerBanner,
+        #adBanner,
+        .advert__wrapper {
+          display: none !important;
+          height: 0 !important;
+          min-height: 0 !important;
           overflow: hidden !important;
           pointer-events: none !important;
         }

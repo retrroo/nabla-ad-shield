@@ -7,6 +7,7 @@
     "compile-rules": "node tools/compile-rules.js",
     "sync-rules": "node tools/compile-rules.js --sync",
     "check-rules": "node tools/compile-rules.js --check",
+    "stats": "node tools/compile-rules.js --stats",
     "test": "node tests/run-tests.js",
     "preflight": "node tools/compile-rules.js --check && node tools/package-release.js --check-only",
     "package": "node tools/compile-rules.js && node tools/package-release.js"

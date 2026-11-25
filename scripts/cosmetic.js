@@ -199,7 +199,17 @@
     '.cn-decline,' +
     'a._brlbs-refuse-btn,' +
     '[data-cookiebanner="decline_button"],' +
-    'button[data-cookiefirst-action="reject"]';
+    'button[data-cookiefirst-action="reject"],' +
+    'button.cmpboxbtnno,' +
+    'button.cmpboxbtncustom[data-cmp-action="reject"],' +
+    '#cmpwelcomebtnno,' +
+    'button#axeptio_btn_dismiss,' +
+    'button.axeptio_btn_secondary,' +
+    '.truste-button2,' +
+    'button.trustarc-reject-btn,' +
+    'button[data-testid="privacygate-reject"],' +
+    'button.privacygate-button--decline,' +
+    'button.cc-nb-reject';
 
   // Known dedicated CMP root containers (never page layout wrappers)
   const DEDICATED_CMP_CONTAINERS =
@@ -226,7 +236,11 @@
     '.klaro .cookie-modal,' +
     '#BorlabsCookieBox,' +
     '[data-testid="BottomBar"],' +
-    '#cmpwrapper';
+    '#cmpwrapper,' +
+    '#cmpbox,' +
+    '#cmpbox2,' +
+    '#axeptio_overlay,' +
+    'div#cookiefirst-root';
 
   // Shadow DOM CMP hosts (Usercentrics, Consentmanager, CookieFirst, etc.)
   const SHADOW_CMP_HOSTS =
@@ -235,11 +249,14 @@
     '#cmpwrapper,' +
     '#app-consent-root,' +
     'div[id*="usercentrics" i],' +
-    '#cookiescript_injected_wrapper';
+    '#cookiescript_injected_wrapper,' +
+    '#cookiefirst-root,' +
+    '#cmpbox,' +
+    'div[id^="sp_message_container_"]';
 
   // Multi-language strict Reject / Essential-Only button text matcher (EN, NL, DE, FR, ES, IT, PT, PL, TR)
   const REJECT_TEXT_REGEX =
-    /^(reject(\s+all|\s+optional|\s+non[- ]?essential(\s+cookies)?)?|decline(\s+all|\s+optional|\s+non[- ]?essential(\s+cookies)?)?|refuse(\s+all|\s+non[- ]?essential(\s+cookies)?)?|deny(\s+all)?|disagree|do\s+not\s+(consent|accept|agree)|necessary(\s+cookies)?\s+only|only\s+necessary(\s+cookies)?|essential(\s+cookies)?\s+only|only\s+essential(\s+cookies)?|use\s+necessary\s+cookies\s+only|continue\s+without\s+(accepting|agreeing)|weigeren|alles\s+weigeren|alle\s+weigeren|weiger\s+alle[sn]?|alleen\s+(noodzakelijke?|essenti[eë]le?|functionele?)(\s+cookies)?|niet[- ]?essenti[eë]le\s+cookies\s+weigeren|niet\s+accepteren|niet\s+akkoord|afwijzen|doorgaan\s+zonder\s+(te\s+)?accepteren|verder\s+zonder\s+accepteren|ablehnen|alle\s+ablehnen|alles\s+ablehnen|nur\s+(notwendige|erforderliche|essenzielle)(\s+cookies)?|ohne\s+einwilligung\s+fortfahren|refuser|tout\s+refuser|refuser\s+tout|continuer\s+sans\s+accepter|rechazar(\s+todo)?|solo\s+necesarias|rifiuta(\s+tutto)?|continua\s+senza\s+accettare|rejeitar(\s+tudo)?|odrzu[cć](\s+wszystkie)?|reddet|t[uü]m[uü]n[uü]\s+reddet)$/i;
+    /^(reject(\s+all|\s+optional|\s+non[- ]?essential(\s+cookies)?)?|decline(\s+all|\s+optional|\s+non[- ]?essential(\s+cookies)?)?|refuse(\s+all|\s+non[- ]?essential(\s+cookies)?)?|deny(\s+all)?|disagree|do\s+not\s+(consent|accept|agree)|necessary(\s+cookies)?\s+only|only\s+necessary(\s+cookies)?|essential(\s+cookies)?\s+only|only\s+essential(\s+cookies)?|use\s+necessary\s+cookies\s+only|continue\s+without\s+(accepting|agreeing)|weigeren|alles\s+weigeren|alle\s+weigeren|weiger\s+alle[sn]?|weiger\s+alle\s+cookies|weiger\s+optionele\s+cookies|alleen\s+(noodzakelijke?|essenti[eë]le?|functionele?)(\s+cookies)?|niet[- ]?essenti[eë]le\s+cookies\s+weigeren|niet\s+accepteren|niet\s+akkoord|afwijzen|doorgaan\s+zonder\s+(te\s+)?accepteren|verder\s+zonder\s+accepteren|ga\s+verder\s+zonder\s+(te\s+)?accepteren|sluiten\s+zonder\s+(te\s+)?accepteren|ablehnen|alle\s+ablehnen|alles\s+ablehnen|nicht\s+zustimmen|nur\s+(notwendige|erforderliche|essenzielle|technisch\s+(notwendige|erforderliche))(\s+cookies)?|ohne\s+(einwilligung|zustimmung)\s+fortfahren|refuser|tout\s+refuser|refuser\s+tout|uniquement\s+les\s+cookies\s+n[eé]cessaires|continuer\s+sans\s+(accepter|consentir)|rechazar(\s+todo)?|solo\s+necesarias|rifiuta(\s+tutto)?|continua\s+senza\s+accettare|rejeitar(\s+tudo)?|odrzu[cć](\s+wszystkie)?|reddet|t[uü]m[uü]n[uü]\s+reddet)$/i;
 
   const CONSENT_CONTEXT_REGEX =
     /\b(cookie|cookies|consent|gdpr|avg|privacy\s+preference|privacy\s+settings|privacyinstellingen|toestemming|datenschutz|einwilligung|confidentialit[eé]|privacidad|informativa)\b/i;
