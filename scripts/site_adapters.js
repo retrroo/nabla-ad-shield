@@ -132,7 +132,6 @@
         shreddit-async-loader[bundlename="frontpage_ad"],
         shreddit-dynamic-ad-link,
         div[data-testid="shreddit-ad-post"],
-        div[data-adclicklocation],
         .promotedlink,
         [data-testid="ad-frame"] {
           display: none !important;

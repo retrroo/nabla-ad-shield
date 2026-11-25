@@ -235,18 +235,30 @@ test('6.2 General content scripts exclude YouTube completely in manifest.json', 
     'manifest.json must exclude *://*.youtube.com/* from general content scripts'
   );
   assert(
+    (generalEntry.exclude_matches || []).includes('*://*.youtube-nocookie.com/*'),
+    'manifest.json must exclude *://*.youtube-nocookie.com/* from general content scripts'
+  );
+  assert(
     generalEntry.js.includes('scripts/site_adapters.js'),
     'manifest.json must register scripts/site_adapters.js'
   );
 });
 
 // --- Group 7: Modular Site-Adapter Registry ---
-test('7.1 Site-adapter registry isolates X.com, Reddit, and Twitch safely', () => {
+test('7.1 Site-adapter registry isolates X.com, Reddit, Twitch, Amazon, Bol.com, and EU News safely', () => {
   assert(adaptersCode.includes("id: 'x-twitter'"), 'Missing x-twitter adapter');
   assert(adaptersCode.includes("id: 'reddit'"), 'Missing reddit adapter');
   assert(adaptersCode.includes("id: 'twitch'"), 'Missing twitch adapter');
+  assert(adaptersCode.includes("id: 'amazon'"), 'Missing amazon adapter');
+  assert(adaptersCode.includes("id: 'bol-com'"), 'Missing bol-com adapter');
+  assert(adaptersCode.includes("id: 'eu-news'"), 'Missing eu-news adapter');
   assert(adaptersCode.includes('placementTracking'), 'Missing X.com promoted placementTracking rule');
   assert(adaptersCode.includes('shreddit-ad-post'), 'Missing Reddit shreddit-ad-post rule');
+  assert.strictEqual(
+    adaptersCode.includes('data-adclicklocation'),
+    false,
+    'Reddit adapter must NOT hide div[data-adclicklocation] (used on normal Reddit posts!)'
+  );
 });
 
 // --- Group 8: MV3 DNR Rulesets & CWS Compliance ---

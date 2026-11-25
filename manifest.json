@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Shield by Nablai",
-  "version": "1.0.24",
+  "version": "1.0.25",
   "description": "High-performance, zero-overhead ad blocking, stealth video mitigation, and cookie banner auto-rejection.",
   "author": "Nablai",
   "icons": {
@@ -52,6 +52,7 @@
       "matches": ["<all_urls>"],
       "exclude_matches": [
         "*://*.youtube.com/*",
+        "*://*.youtube-nocookie.com/*",
         "*://*.youtu.be/*",
         "*://*.googlevideo.com/*"
       ],
