@@ -177,15 +177,28 @@ function buildCleanZip(version) {
   if (fs.existsSync(ZIP_PATH)) fs.rmSync(ZIP_PATH, { force: true });
 
   if (process.platform === 'win32') {
-    execFileSync(
-      'powershell',
-      [
-        '-NoProfile',
-        '-Command',
-        `Compress-Archive -Path "${stagingDir}\\*" -DestinationPath "${ZIP_PATH}" -Force`
-      ],
-      { stdio: 'inherit' }
-    );
+    const psScript = [
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+      '$ErrorActionPreference = "Stop"',
+      'for ($attempt = 1; $attempt -le 5; $attempt++) {',
+      '  try {',
+      `    if (Test-Path "${ZIP_PATH}") { Remove-Item "${ZIP_PATH}" -Force }`,
+      `    [System.IO.Compression.ZipFile]::CreateFromDirectory("${stagingDir}", "${ZIP_PATH}", [System.IO.Compression.CompressionLevel]::Optimal, $false)`,
+      '    break',
+      '  } catch {',
+      '    if ($attempt -eq 5) { throw }',
+      '    Start-Sleep -Milliseconds 300',
+      '  }',
+      '}',
+      `$z = [System.IO.Compression.ZipFile]::OpenRead("${ZIP_PATH}")`,
+      '$count = $z.Entries.Count',
+      '$hasCosmetic = ($z.Entries | Where-Object { $_.FullName -match "cosmetic\\.js$" }).Count -gt 0',
+      '$hasManifest = ($z.Entries | Where-Object { $_.FullName -eq "manifest.json" }).Count -gt 0',
+      '$z.Dispose()',
+      'if (-not $hasCosmetic -or -not $hasManifest) { throw "ZIP verification failed: missing critical runtime files" }',
+      'Write-Output "[package-release] Verified ZIP integrity ($count entries)."'
+    ].join('; ');
+    execFileSync('powershell', ['-NoProfile', '-Command', psScript], { stdio: 'inherit' });
   } else {
     execFileSync('zip', ['-r', ZIP_PATH, '.'], { cwd: stagingDir, stdio: 'inherit' });
   }
