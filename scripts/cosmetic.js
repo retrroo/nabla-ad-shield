@@ -62,8 +62,8 @@
     [id^="google_ads_iframe"],
     [id^="google_ads_frame"],
     [id^="ad-unit-"],
-    [id^="ad-slot-"]:not(html):not(body):not(main),
-    [id^="ad-slot-label-"]:not(html):not(body):not(main),
+    [id^="ad-slot-"]:not(html):not(body):not(main):not([role="dialog"]),
+    [id^="ad-slot-label-"]:not(html):not(body):not(main):not([role="dialog"]),
     [id^="dfp-ad-"],
     .ad-container:not(html):not(body):not(main),
     .ad-wrapper:not(html):not(body):not(main),
@@ -694,6 +694,15 @@
     return false;
   }
 
+  const PAID_UPSELL_BUTTON_REGEX =
+    /\b(abonnement|abonneren|advertentievrij|pur-abo|subscribe)\b/i;
+
+  function isPaidUpsellButton(btn) {
+    if (!btn) return false;
+    const label = `${btn.textContent || ''} ${btn.getAttribute ? btn.getAttribute('aria-label') || '' : ''}`;
+    return PAID_UPSELL_BUTTON_REGEX.test(label);
+  }
+
   function findAndClickRejectInRoot(root, sourceLabel) {
     if (!root) return false;
 
@@ -702,7 +711,7 @@
       const vendorBtns = root.querySelectorAll(VENDOR_REJECT_BUTTON_SELECTOR);
       for (let i = 0; i < vendorBtns.length; i++) {
         const btn = vendorBtns[i];
-        if (isClickableVisible(btn)) {
+        if (isClickableVisible(btn) && !isPaidUpsellButton(btn)) {
           recordCMPClick();
           btn.click();
           cookieDismissed = true;
@@ -791,7 +800,7 @@
     const directBtns = document.querySelectorAll(VENDOR_REJECT_BUTTON_SELECTOR);
     for (let i = 0; i < directBtns.length; i++) {
       const btn = directBtns[i];
-      if (isClickableVisible(btn)) {
+      if (isClickableVisible(btn) && !isPaidUpsellButton(btn)) {
         recordCMPClick();
         btn.click();
         cookieDismissed = true;
@@ -824,10 +833,11 @@
     } catch (e) {}
 
     // Stage B3: Sourcepoint cross-origin CMP iframe inner container (.message-container / #notice)
+    // Strictly scoped to verified Sourcepoint hosts or containers with sp_choice_type_* controls
     if (
       window.self !== window.top &&
-      (/sourcepoint|privacy-mgmt/i.test(host) ||
-        document.querySelector('.message-container .sp_choice_type_11, .message-container .sp_choice_type_12, .message-container .sp_choice_type_13'))
+      (/(privacy-mgmt\.com|sourcepoint\.)/i.test(host) ||
+        document.querySelector('.message-container [class*="sp_choice_type_"]'))
     ) {
       const spInner = document.querySelector('.message-container, #notice');
       if (spInner && isSafeCookieDialog(spInner, true)) {

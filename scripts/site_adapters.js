@@ -210,7 +210,7 @@
     },
     {
       id: 'eu-news',
-      matches: (h) => /^(?:www\.)?(?:nu\.nl|ad\.nl|telegraaf\.nl|tweakers\.net|volkskrant\.nl|trouw\.nl|parool\.nl|nos\.nl|rtl\.nl|buienradar\.nl|bbc\.(?:com|co\.uk)|theguardian\.com)$/.test(h),
+      matches: (h) => /^(?:www\.)?(?:nu\.nl|ad\.nl|telegraaf\.nl|tweakers\.net|volkskrant\.nl|trouw\.nl|parool\.nl|nos\.nl|rtl\.nl|buienradar\.nl|euronews\.com|independent\.co\.uk|bbc\.(?:com|co\.uk)|theguardian\.com)$/.test(h),
       // High-traffic Dutch & European news ad slots
       // Strictly excludes article content, video player containers, and CMP cookie dialogs
       css: `
