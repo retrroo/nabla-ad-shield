@@ -62,6 +62,8 @@
     [id^="google_ads_iframe"],
     [id^="google_ads_frame"],
     [id^="ad-unit-"],
+    [id^="ad-slot-"]:not(html):not(body):not(main):not([role="dialog"]),
+    [id^="ad-slot-label-"]:not(html):not(body):not(main):not([role="dialog"]),
     [id^="dfp-ad-"],
     .ad-container:not(html):not(body):not(main),
     .ad-wrapper:not(html):not(body):not(main),
@@ -173,6 +175,260 @@
 
   report('COSMETIC', 'INFO', 'Applied zero-latency cosmetic stylesheet', {}, 0);
 
+  // 2B. Bridge MAIN-world Popup Shield telemetry into Diagnostics Console
+  function onPopupBlockedEvent(event) {
+    const detail = (event && event.detail) || {};
+    const method = detail.method || 'window.open';
+    const targetUrl = detail.url || 'unknown';
+    const reason = detail.reason || 'popunder';
+    report(
+      'COSMETIC',
+      'BLOCKED',
+      `Popup Shield blocked ad tab via ${method}`,
+      { type: 'popup_shield', method, targetUrl, reason },
+      1
+    );
+  }
+  window.addEventListener('nabla-popup-blocked', onPopupBlockedEvent);
+
+  // 2C. Invisible Click-Hijack Overlay Neutralizer (streaming player overlays)
+  // Strictly sets pointer-events: none !important (NEVER .remove(), NEVER hides dialogs/forms/CMPs/controls)
+  const OVERLAY_PROTECTED_TAGS = new Set([
+    'HTML',
+    'BODY',
+    'MAIN',
+    'HEADER',
+    'NAV',
+    'FOOTER',
+    'ARTICLE',
+    'FORM',
+    'DIALOG',
+    'VIDEO',
+    'AUDIO',
+    'BUTTON',
+    'INPUT',
+    'SELECT',
+    'TEXTAREA',
+    'IFRAME',
+    'SCRIPT',
+    'STYLE',
+    'LINK'
+  ]);
+
+  const OVERLAY_PROTECTED_ROOT_IDS = new Set([
+    'root',
+    'app',
+    '__next',
+    '__nuxt',
+    'react-root',
+    'gatsby-focus-wrapper',
+    'main',
+    'page',
+    'wrapper',
+    'content',
+    'container'
+  ]);
+
+  const PLAYER_CONTROL_HINT_REGEX =
+    /(?:^|[-_\s])(control|controls|control-bar|vjs-control|plyr__control|jw-control|play-btn|pause-btn|mute-btn|volume|scrubber|seek|timeline|progress|caption|subtitle|fullscreen|settings-menu)(?:$|[-_\s])/i;
+
+  function isTransparentColor(bg) {
+    if (!bg) return true;
+    const normalized = String(bg).replace(/\s+/g, '').toLowerCase();
+    return (
+      normalized === 'transparent' ||
+      normalized === 'rgba(0,0,0,0)' ||
+      /^rgba\(\d+,\d+,\d+,0(?:\.0+)?\)$/.test(normalized)
+    );
+  }
+
+  function rectsOverlap(a, b) {
+    return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+  }
+
+  function neutralizeClickHijackOverlays() {
+    if (!document.body) return;
+
+    // Collect visible media players (<video> and large player <iframe>) to detect player-covering traps
+    const mediaRects = [];
+    try {
+      const mediaNodes = document.querySelectorAll('video, iframe');
+      for (let i = 0; i < mediaNodes.length; i++) {
+        const m = mediaNodes[i];
+        const r = m.getBoundingClientRect();
+        if (r && r.width >= 150 && r.height >= 100) {
+          mediaRects.push(r);
+        }
+      }
+    } catch (e) {}
+
+    const vw = window.innerWidth || 1280;
+    const vh = window.innerHeight || 720;
+
+    let candidates;
+    try {
+      candidates = document.querySelectorAll('div, a, span, ins, section');
+    } catch (e) {
+      return;
+    }
+
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!el || el.nodeType !== 1) continue;
+      if (el.dataset && el.dataset.nablaOverlayNeutralized === 'true') continue;
+      if (OVERLAY_PROTECTED_TAGS.has(el.tagName)) continue;
+
+      const idLower = (el.id || '').toLowerCase();
+      if (idLower && OVERLAY_PROTECTED_ROOT_IDS.has(idLower)) continue;
+
+      // Never touch modals, dialogs, menus, or cookie consent containers
+      const role = typeof el.getAttribute === 'function' ? el.getAttribute('role') : null;
+      if (
+        role === 'dialog' ||
+        role === 'alertdialog' ||
+        role === 'button' ||
+        role === 'menu' ||
+        role === 'listbox' ||
+        role === 'slider' ||
+        role === 'tooltip' ||
+        (typeof el.getAttribute === 'function' && el.getAttribute('aria-modal') === 'true')
+      ) {
+        continue;
+      }
+
+      const cls = typeof el.className === 'string' ? el.className : '';
+      if (PLAYER_CONTROL_HINT_REGEX.test(cls) || PLAYER_CONTROL_HINT_REGEX.test(idLower)) {
+        continue;
+      }
+
+      let cs;
+      try {
+        cs = window.getComputedStyle(el);
+      } catch (e) {
+        continue;
+      }
+      if (!cs) continue;
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') {
+        continue;
+      }
+      if (cs.position !== 'fixed' && cs.position !== 'absolute') {
+        continue;
+      }
+
+      const zIndex = parseInt(cs.zIndex, 10);
+      if (Number.isNaN(zIndex) || zIndex < 900) {
+        continue;
+      }
+
+      const opacity = parseFloat(cs.opacity);
+      const isNearZeroOpacity = !Number.isNaN(opacity) && opacity <= 0.05;
+      const isTransparentEmpty =
+        isTransparentColor(cs.backgroundColor) &&
+        !(el.textContent || '').trim() &&
+        !el.querySelector('img, svg, canvas, video, iframe');
+
+      if (!isNearZeroOpacity && !isTransparentEmpty) {
+        continue;
+      }
+
+      // Never neutralize elements containing real interactive UI, forms, landmarks, or dialogs
+      if (
+        el.querySelector(
+          'button, input, select, textarea, form, dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="button"], [role="slider"], video, audio, iframe, main, nav, header, footer, article, #root, #app, #__next, #react-root'
+        )
+      ) {
+        continue;
+      }
+
+      // Never touch legitimate accessible controls or elements inside dialogs/forms/CMP banners
+      if (
+        (typeof el.getAttribute === 'function' && (el.getAttribute('aria-label') || el.getAttribute('title'))) ||
+        (typeof el.closest === 'function' &&
+          el.closest(
+            'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"], form, #onetrust-consent-sdk, #CybotCookiebotDialog, #didomi-host, .fc-consent-root, .qc-cmp2-container, #usercentrics-root'
+          ))
+      ) {
+        continue;
+      }
+
+      let rect;
+      try {
+        rect = el.getBoundingClientRect();
+      } catch (e) {
+        continue;
+      }
+      if (!rect || rect.width < 150 || rect.height < 100) continue;
+
+      const coversMedia = mediaRects.some((mRect) => rectsOverlap(rect, mRect));
+      const coversViewport = rect.width >= vw * 0.5 && rect.height >= vh * 0.5;
+      if (!coversMedia && !coversViewport) continue;
+
+      if (el.dataset) {
+        el.dataset.nablaOverlayNeutralized = 'true';
+      }
+      el.style.setProperty('pointer-events', 'none', 'important');
+      report(
+        'COSMETIC',
+        'BLOCKED',
+        'Neutralized invisible click-hijack overlay',
+        {
+          type: 'overlay_neutralizer',
+          tag: el.tagName,
+          id: el.id || '',
+          zIndex,
+          coversMedia
+        },
+        1
+      );
+    }
+  }
+
+  let overlayObserver = null;
+  let overlayRafPending = false;
+  function stopOverlayObserver() {
+    window.removeEventListener('nabla-popup-blocked', onPopupBlockedEvent);
+    if (overlayObserver) {
+      overlayObserver.disconnect();
+      overlayObserver = null;
+    }
+  }
+
+  function startOverlayNeutralizer() {
+    neutralizeClickHijackOverlays();
+    const root = document.body || document.documentElement;
+    if (!root || typeof MutationObserver === 'undefined') return;
+    overlayObserver = new MutationObserver((mutations) => {
+      if (overlayRafPending) return;
+      let hasAddedElement = false;
+      for (let i = 0; i < mutations.length; i++) {
+        const nodes = mutations[i].addedNodes;
+        for (let j = 0; j < nodes.length; j++) {
+          if (nodes[j].nodeType === 1) {
+            hasAddedElement = true;
+            break;
+          }
+        }
+        if (hasAddedElement) break;
+      }
+      if (!hasAddedElement) return;
+      overlayRafPending = true;
+      const schedule = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+      schedule(() => {
+        overlayRafPending = false;
+        neutralizeClickHijackOverlays();
+      });
+    });
+    overlayObserver.observe(root, { childList: true, subtree: true });
+  }
+
+  window.addEventListener('nabla-context-invalidated', stopOverlayObserver, { once: true });
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', startOverlayNeutralizer, { once: true });
+  } else {
+    startOverlayNeutralizer();
+  }
+
   // 3. Site-Safe Automated Cookie Consent Auto-Reject Engine
   // Only clicks genuine Reject / Decline / Necessary-Only buttons inside verified cookie dialogs.
   // Never hides Accept-only walls, generic modals, or layout containers with CSS.
@@ -194,6 +450,7 @@
     '.cc-deny,' +
     '.fc-cta-do-not-consent,' +
     'button.sp_choice_type_13,' +
+    'button.sp_choice_type_REJECT_ALL,' +
     '.iubenda-cs-reject-btn,' +
     '#ccc-reject-settings,' +
     '.cn-decline,' +
@@ -209,6 +466,13 @@
     'button.trustarc-reject-btn,' +
     'button[data-testid="privacygate-reject"],' +
     'button.privacygate-button--decline,' +
+    '#pg-reject-btn,' +
+    '.pg-reject-btn,' +
+    '#pg-reject-all-link,' +
+    '.pg-reject-all-link,' +
+    '#fides-reject-all-button,' +
+    '.fast-cmp-home-refuse:not(.fast-cmp-container-paywall *),' +
+    '#fast-cmp-home-refuse:not(.fast-cmp-container-paywall *),' +
     'button.cc-nb-reject';
 
   // Known dedicated CMP root containers (never page layout wrappers)
@@ -240,9 +504,11 @@
     '#cmpbox,' +
     '#cmpbox2,' +
     '#axeptio_overlay,' +
+    '#fides-overlay,' +
+    '#fides-banner,' +
     'div#cookiefirst-root';
 
-  // Shadow DOM CMP hosts (Usercentrics, Consentmanager, CookieFirst, etc.)
+  // Shadow DOM CMP hosts (Usercentrics, Consentmanager, CookieFirst, DPG PrivacyGate 2.0, etc.)
   const SHADOW_CMP_HOSTS =
     '#usercentrics-root,' +
     'aside#usercentrics-cmp-ui,' +
@@ -252,7 +518,12 @@
     '#cookiescript_injected_wrapper,' +
     '#cookiefirst-root,' +
     '#cmpbox,' +
+    '#pg-dom-shadow-host,' +
+    '.pg-dom-shadow-host,' +
     'div[id^="sp_message_container_"]';
+
+  // Same-origin about:blank CMP iframes (e.g. FastCMP on W3Schools)
+  const SAME_ORIGIN_CMP_IFRAMES = 'iframe#fast-cmp-iframe, #fast-cmp-root iframe';
 
   // Multi-language strict Reject / Essential-Only button text matcher (EN, NL, DE, FR, ES, IT, PT, PL, TR)
   const REJECT_TEXT_REGEX =
@@ -423,6 +694,15 @@
     return false;
   }
 
+  const PAID_UPSELL_BUTTON_REGEX =
+    /\b(abonnement|abonneren|advertentievrij|pur-abo|subscribe)\b/i;
+
+  function isPaidUpsellButton(btn) {
+    if (!btn) return false;
+    const label = `${btn.textContent || ''} ${btn.getAttribute ? btn.getAttribute('aria-label') || '' : ''}`;
+    return PAID_UPSELL_BUTTON_REGEX.test(label);
+  }
+
   function findAndClickRejectInRoot(root, sourceLabel) {
     if (!root) return false;
 
@@ -431,7 +711,7 @@
       const vendorBtns = root.querySelectorAll(VENDOR_REJECT_BUTTON_SELECTOR);
       for (let i = 0; i < vendorBtns.length; i++) {
         const btn = vendorBtns[i];
-        if (isClickableVisible(btn)) {
+        if (isClickableVisible(btn) && !isPaidUpsellButton(btn)) {
           recordCMPClick();
           btn.click();
           cookieDismissed = true;
@@ -520,7 +800,7 @@
     const directBtns = document.querySelectorAll(VENDOR_REJECT_BUTTON_SELECTOR);
     for (let i = 0; i < directBtns.length; i++) {
       const btn = directBtns[i];
-      if (isClickableVisible(btn)) {
+      if (isClickableVisible(btn) && !isPaidUpsellButton(btn)) {
         recordCMPClick();
         btn.click();
         cookieDismissed = true;
@@ -530,12 +810,40 @@
       }
     }
 
-    // Stage B: Shadow DOM CMP hosts (e.g. Usercentrics #usercentrics-root, #cmpwrapper)
+    // Stage B: Shadow DOM CMP hosts (e.g. Usercentrics, DPG PrivacyGate 2.0 #pg-dom-shadow-host)
     const shadowHosts = document.querySelectorAll(SHADOW_CMP_HOSTS);
     for (let i = 0; i < shadowHosts.length; i++) {
       const sr = shadowHosts[i].shadowRoot;
       if (sr && findAndClickRejectInRoot(sr, `shadow:${shadowHosts[i].id || shadowHosts[i].tagName}`)) {
         return;
+      }
+    }
+
+    // Stage B2: Same-origin about:blank CMP iframes (e.g. FastCMP on W3Schools)
+    try {
+      const cmpFrames = document.querySelectorAll(SAME_ORIGIN_CMP_IFRAMES);
+      for (let i = 0; i < cmpFrames.length; i++) {
+        try {
+          const frameDoc = cmpFrames[i].contentDocument;
+          if (frameDoc && findAndClickRejectInRoot(frameDoc, `iframe:${cmpFrames[i].id || 'fast-cmp'}`)) {
+            return;
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+
+    // Stage B3: Sourcepoint cross-origin CMP iframe inner container (.message-container / #notice)
+    // Strictly scoped to verified Sourcepoint hosts or containers with sp_choice_type_* controls
+    if (
+      window.self !== window.top &&
+      (/(privacy-mgmt\.com|sourcepoint\.)/i.test(host) ||
+        document.querySelector('.message-container [class*="sp_choice_type_"]'))
+    ) {
+      const spInner = document.querySelector('.message-container, #notice');
+      if (spInner && isSafeCookieDialog(spInner, true)) {
+        if (findAndClickRejectInRoot(spInner, 'sourcepoint-iframe')) {
+          return;
+        }
       }
     }
 
