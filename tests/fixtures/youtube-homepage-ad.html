@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>YouTube — Homepage Hidden Ad Audio Reproduction Fixture</title>
+  <style>
+    body {
+      margin: 0;
+      font-family: Roboto, Arial, sans-serif;
+      background: #0f0f0f;
+      color: #f1f1f1;
+    }
+    ytd-app {
+      display: block;
+      padding: 20px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(220px, 1fr));
+      gap: 16px;
+      margin-top: 20px;
+    }
+    .video-card {
+      background: #181818;
+      border-radius: 12px;
+      padding: 12px;
+    }
+  </style>
+</head>
+<body>
+  <ytd-app>
+    <!-- 1. Homepage Masthead Video Ad (often CSS-hidden by adblockers while <video> still plays audio in Chromium!) -->
+    <ytd-rich-section-renderer id="masthead-section">
+      <div id="masthead-ad">
+        <ytd-video-masthead-ad-v3-renderer>
+          <div class="html5-video-player" id="masthead-player">
+            <video id="masthead-ad-video" class="html5-main-video" muted autoplay playsinline loop
+              src="data:video/mp4;base64,"></video>
+          </div>
+        </ytd-video-masthead-ad-v3-renderer>
+      </div>
+    </ytd-rich-section-renderer>
+
+    <!-- 2. Homepage Inline Hover Preview Player (must stay muted!) -->
+    <ytd-video-preview id="homepage-inline-preview">
+      <div id="inline-preview-player" class="html5-video-player">
+        <video id="inline-preview-video" class="html5-main-video" muted autoplay playsinline
+          src="data:video/mp4;base64,"></video>
+      </div>
+    </ytd-video-preview>
+
+    <!-- 3. Homepage Feed Grid with Hidden In-Feed Video Ad + Organic Video Cards -->
+    <ytd-rich-grid-renderer>
+      <ytd-rich-grid-row>
+        <div id="contents" class="grid">
+          <ytd-rich-item-renderer id="infeed-ad-item">
+            <ytd-ad-slot-renderer>
+              <ytd-in-feed-ad-layout-renderer>
+                <div class="html5-video-player" id="infeed-ad-player">
+                  <video id="infeed-ad-video" class="html5-main-video" muted autoplay playsinline
+                    src="data:video/mp4;base64,"></video>
+                </div>
+              </ytd-in-feed-ad-layout-renderer>
+            </ytd-ad-slot-renderer>
+          </ytd-rich-item-renderer>
+
+          <ytd-rich-item-renderer id="organic-item-1" class="video-card">
+            <a id="video-title-link" href="/watch?v=dQw4w9WgXcQ">Organic Video 1</a>
+          </ytd-rich-item-renderer>
+
+          <ytd-rich-item-renderer id="organic-item-2" class="video-card">
+            <a id="video-title-link-2" href="/watch?v=jNQXAC9IVRw">Organic Video 2</a>
+          </ytd-rich-item-renderer>
+        </div>
+      </ytd-rich-grid-row>
+    </ytd-rich-grid-renderer>
+
+    <!-- 4. Retained Hidden Watch Flexy after SPA navigation back to homepage -->
+    <ytd-watch-flexy id="hidden-watch-flexy" hidden>
+      <div id="movie_player" class="html5-video-player">
+        <video id="retained-watch-video" class="html5-main-video" muted
+          src="data:video/mp4;base64,"></video>
+      </div>
+    </ytd-watch-flexy>
+  </ytd-app>
+</body>
+</html>
