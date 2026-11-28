@@ -39,6 +39,7 @@ const adaptersCode = stripComments(adaptersSrc);
 const { runDOMSafetyTests } = require('./dom-safety.test');
 const { runPopupShieldTests } = require('./popup-shield.test');
 const { runYouTubeHomepageAudioTests } = require('./youtube-homepage-audio.test');
+const { runYouTubeWatchAdLeakTests } = require('./youtube-watch-ad-leak.test');
 
 let passed = 0;
 let failed = 0;
@@ -274,6 +275,40 @@ test('6.3 YouTube homepage audio guards keep player hooks & muteOnStart strippin
   assert(ytMainCode.includes('pruneBrowseAdTree'), 'youtube_main_world.js must prune homepage/browse ad renderers via pruneBrowseAdTree');
 });
 
+test('6.4 YouTube watch-ad guards lock ytInitialPlayerResponse trap, SABR pruning, honeypot safety, and readyState>=2 seek', () => {
+  const ytMainCode = stripComments(ytMainSrc);
+  assert(
+    ytMainCode.includes("Object.defineProperty(window, 'ytInitialPlayerResponse'"),
+    'youtube_main_world.js must trap window.ytInitialPlayerResponse'
+  );
+  assert.strictEqual(
+    ytMainCode.includes('!obj.streamingData?.serverAbrStreamingUrl'),
+    false,
+    'youtube_main_world.js must NOT skip pruning when serverAbrStreamingUrl is present'
+  );
+  assert(
+    ytMainCode.includes('Array.isArray(obj.adPlacements)') || ytMainCode.includes('Array.isArray(obj[key])'),
+    'youtube_main_world.js must require Array.isArray before deleting adPlacements/adSlots/playerAds (boolean honeypot protection)'
+  );
+
+  const handleVideoAdsMatch = ytShieldCode.match(/function handleVideoAds\(player\)\s*\{[\s\S]*?\n  \}/);
+  assert(handleVideoAdsMatch, 'Missing handleVideoAds(player) in youtube_shield.js');
+  const handleBody = handleVideoAdsMatch[0];
+  assert(
+    handleBody.includes('tryClickVisibleSkip(player)'),
+    'handleVideoAds() must call tryClickVisibleSkip(player)'
+  );
+  assert(
+    handleBody.includes('video.readyState >= 2') && handleBody.includes('video.currentTime = video.duration'),
+    'handleVideoAds() must guard video.readyState >= 2 before seeking video.currentTime = video.duration'
+  );
+  assert.strictEqual(
+    /ytw-\*|class\*=["']ytw-/.test(ytShieldCode),
+    false,
+    'youtube_shield.js must NOT use unsafe ytw-* wildcard selectors'
+  );
+});
+
 // --- Group 7: Modular Site-Adapter Registry ---
 test('7.1 Site-adapter registry isolates X.com, Reddit, Twitch, Amazon, Bol.com, and EU News safely', () => {
   assert(adaptersCode.includes("id: 'x-twitter'"), 'Missing x-twitter adapter');
@@ -337,10 +372,11 @@ test('8.3 manifest.json has no unused scripting permission (Purple Potassium gua
   );
 });
 
-// Run functional behavioral DOM safety, popup shield & YouTube homepage audio suites
+// Run functional behavioral DOM safety, popup shield, YouTube homepage audio & watch ad leak suites
 runDOMSafetyTests()
   .then(() => runPopupShieldTests())
   .then(() => runYouTubeHomepageAudioTests())
+  .then(() => runYouTubeWatchAdLeakTests())
   .then(() => {
     console.log(`\nAll suites completed. Static/schema: ${passed} passed, ${failed} failed.\n`);
     if (failed > 0) {
