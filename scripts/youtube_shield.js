@@ -30,8 +30,16 @@
     ytd-rich-section-renderer:has(ytd-statement-banner-renderer),
     ytd-rich-section-renderer:has(ytd-banner-promo-renderer),
     ytd-rich-section-renderer:has(#masthead-ad),
+    ytd-rich-section-renderer:has(ytd-video-masthead-ad-v3-renderer),
+    ytd-rich-section-renderer:has(ytd-primetime-promo-renderer),
+    ytd-rich-section-renderer:has(ytd-brand-video-shelf-renderer),
     ytd-ad-slot-renderer,
     ytd-in-feed-ad-layout-renderer,
+    ytd-video-masthead-ad-v3-renderer,
+    ytd-video-masthead-ad-primary-video-renderer,
+    ytd-primetime-promo-renderer,
+    ytd-brand-video-shelf-renderer,
+    ytd-brand-video-singleton-renderer,
     ytd-promoted-sparkles-web-renderer,
     ytd-promoted-sparkles-text-search-renderer,
     ytd-promoted-video-renderer,
@@ -167,20 +175,118 @@
 
   safeReport('YOUTUBE', 'INFO', 'YouTube Shield active (Honeypot-Safe Sanitizer + MSE-Safe Skipper)', {}, 0);
 
-  // 3. Deduplicated Dynamic Grid Reflow & Row Backfiller
+  // 3. Deduplicated Dynamic Grid Reflow, Row Backfiller & Hidden Ad Media Silencer
   const AD_GRID_SELECTOR =
     'ytd-ad-slot-renderer:not([data-nabla-handled]),' +
     'ytd-in-feed-ad-layout-renderer:not([data-nabla-handled]),' +
     '#masthead-ad:not([data-nabla-handled]),' +
+    'ytd-video-masthead-ad-v3-renderer:not([data-nabla-handled]),' +
+    'ytd-video-masthead-ad-primary-video-renderer:not([data-nabla-handled]),' +
+    'ytd-primetime-promo-renderer:not([data-nabla-handled]),' +
+    'ytd-brand-video-shelf-renderer:not([data-nabla-handled]),' +
+    'ytd-brand-video-singleton-renderer:not([data-nabla-handled]),' +
     'ytd-banner-promo-renderer:not([data-nabla-handled]),' +
     'ytd-statement-banner-renderer:not([data-nabla-handled]),' +
     'ytd-display-ad-renderer:not([data-nabla-handled])';
 
+  const HIDDEN_AD_MEDIA_CONTAINERS =
+    '#masthead-ad,' +
+    'ytd-video-masthead-ad-v3-renderer,' +
+    'ytd-video-masthead-ad-primary-video-renderer,' +
+    'ytd-ad-slot-renderer,' +
+    'ytd-in-feed-ad-layout-renderer,' +
+    'ytd-display-ad-renderer,' +
+    'ytd-statement-banner-renderer,' +
+    'ytd-banner-promo-renderer,' +
+    'ytd-primetime-promo-renderer,' +
+    'ytd-brand-video-shelf-renderer,' +
+    'ytd-brand-video-singleton-renderer,' +
+    'ytd-promoted-sparkles-web-renderer,' +
+    'ytd-promoted-video-renderer,' +
+    '[data-nabla-hidden="true"]';
+
+  function isActiveWatchPath() {
+    const p = (window.location && window.location.pathname) || '';
+    return (
+      p === '/watch' ||
+      p.startsWith('/shorts/') ||
+      p.startsWith('/live/') ||
+      p.startsWith('/embed/')
+    );
+  }
+
+  /**
+   * Hard-stops any HTML5 <video>/<audio>/<iframe> mounted inside CSS-hidden ad containers
+   * (Chromium continues playing audio from display:none <video> elements!) and pauses
+   * retained hidden ytd-watch-flexy[hidden] ghost playback when navigating back to homepage.
+   * Strictly NEVER force-mutes media elements (preserves AGENTS.md Invariant #3 & yt-player-volume).
+   */
+  function silenceHiddenAdMedia() {
+    if (shieldDisposed) return;
+
+    try {
+      const adContainers = document.querySelectorAll(HIDDEN_AD_MEDIA_CONTAINERS);
+      for (let i = 0; i < adContainers.length; i++) {
+        const container = adContainers[i];
+        const mediaNodes = container.querySelectorAll('video, audio, iframe');
+        for (let j = 0; j < mediaNodes.length; j++) {
+          const el = mediaNodes[j];
+          if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') {
+            if (!el.paused && typeof el.pause === 'function') {
+              try { el.pause(); } catch (e) {}
+            } else if (typeof el.pause === 'function') {
+              try { el.pause(); } catch (e) {}
+            }
+            const hasSrc = Boolean(
+              (typeof el.getAttribute === 'function' && el.getAttribute('src')) ||
+              el.src ||
+              el.querySelector('source')
+            );
+            if (hasSrc) {
+              const sources = el.querySelectorAll('source');
+              for (let s = 0; s < sources.length; s++) {
+                try { sources[s].removeAttribute('src'); } catch (e) {}
+              }
+              try { el.removeAttribute('src'); } catch (e) {}
+              if (typeof el.load === 'function') {
+                try { el.load(); } catch (e) {}
+              }
+            }
+            if (el.dataset && !el.dataset.nablaAdSilenced) {
+              el.dataset.nablaAdSilenced = 'true';
+              el.addEventListener('play', () => {
+                try { el.pause(); } catch (e) {}
+              });
+            }
+          } else if (el.tagName === 'IFRAME') {
+            const iframeSrc = (typeof el.getAttribute === 'function' && el.getAttribute('src')) || el.src || '';
+            if (iframeSrc && iframeSrc !== 'about:blank') {
+              try { el.setAttribute('src', 'about:blank'); } catch (e) {}
+            }
+          }
+        }
+      }
+    } catch (e) {}
+
+    // Guard SPA ghost audio on retained hidden ytd-watch-flexy[hidden] when on homepage/browse
+    try {
+      const p = (window.location && window.location.pathname) || '';
+      const onWatchOrLive = p === '/watch' || p.startsWith('/live/') || p.startsWith('/embed/');
+      if (!onWatchOrLive && !document.querySelector('ytd-miniplayer[active]')) {
+        const hiddenWatchVideos = document.querySelectorAll('ytd-watch-flexy[hidden] #movie_player video');
+        for (let i = 0; i < hiddenWatchVideos.length; i++) {
+          const v = hiddenWatchVideos[i];
+          if (v && !v.paused && typeof v.pause === 'function') {
+            try { v.pause(); } catch (e) {}
+          }
+        }
+      }
+    } catch (e) {}
+  }
+
   function cleanupAdGridSlots() {
     if (shieldDisposed) return;
     const adElements = document.querySelectorAll(AD_GRID_SELECTOR);
-    if (adElements.length === 0) return;
-
     for (let i = 0; i < adElements.length; i++) {
       const adEl = adElements[i];
       adEl.dataset.nablaHandled = 'true';
@@ -220,6 +326,7 @@
         );
       }
     }
+    silenceHiddenAdMedia();
   }
 
   // 4. MSE-Safe Video Ad Fast-Forwarder & Visible-Only Skipper
@@ -339,13 +446,9 @@
         video.play().catch(() => {});
       }
     } else if (wasAdActive) {
-      // Ad finished: restore normal playback speed immediately
+      // Ad finished: restore normal playback speed immediately (never override mute state)
       wasAdActive = false;
 
-      // If video was left muted by any prior ad state, ensure audio is restored
-      if (video.muted) {
-        video.muted = false;
-      }
       try {
         video.playbackRate = userPlaybackRate > 0 && userPlaybackRate <= 2 ? userPlaybackRate : 1.0;
       } catch (e) {}
@@ -367,6 +470,61 @@
     }
     boundVideo = null;
     boundMediaListener = null;
+  }
+
+  function detachPlayerObservers() {
+    if (classObserver) {
+      classObserver.disconnect();
+      classObserver = null;
+    }
+    if (adModuleObserver) {
+      adModuleObserver.disconnect();
+      adModuleObserver = null;
+    }
+    observedPlayer = null;
+    observedAdModule = null;
+    unbindCurrentVideo();
+  }
+
+  /**
+   * Returns ONLY the active watch/shorts/live/embed/miniplayer video container.
+   * Strictly ignores homepage Masthead ads, in-feed video ads, #inline-preview-player,
+   * and retained hidden ytd-watch-flexy[hidden] containers so hidden videos are never hooked or unmuted.
+   */
+  function getActiveWatchPlayer() {
+    const p = (window.location && window.location.pathname) || '';
+    const isShorts = p.startsWith('/shorts/');
+    const activeMiniplayer = document.querySelector('ytd-miniplayer[active]');
+
+    if (!isActiveWatchPath() && !activeMiniplayer) {
+      return null;
+    }
+
+    let player = null;
+    if (isShorts) {
+      player = document.getElementById('shorts-player') || document.getElementById('movie_player');
+    } else if (!isActiveWatchPath() && activeMiniplayer) {
+      player = activeMiniplayer.querySelector('#movie_player') || document.getElementById('movie_player');
+    } else {
+      player = document.getElementById('movie_player');
+    }
+
+    if (!player) return null;
+    if (player.id === 'inline-preview-player') return null;
+    if (player.closest('ytd-video-preview, #inline-preview-player')) return null;
+
+    const insideActiveMiniplayer = Boolean(activeMiniplayer && player.closest('ytd-miniplayer[active]'));
+    if (!insideActiveMiniplayer) {
+      if (
+        player.closest(
+          'ytd-watch-flexy[hidden], [hidden], #masthead-ad, ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-video-masthead-ad-v3-renderer, ytd-video-masthead-ad-primary-video-renderer, ytd-display-ad-renderer, [data-nabla-hidden="true"]'
+        )
+      ) {
+        return null;
+      }
+    }
+
+    return player;
   }
 
   function attachPlayerHooks(player) {
@@ -400,9 +558,6 @@
     if (video && boundVideo !== video) {
       unbindCurrentVideo();
       boundVideo = video;
-      if (video.muted && !checkIsAdActive(player)) {
-        video.muted = false;
-      }
       boundMediaListener = () => {
         if (wasAdActive || checkIsAdActive(player)) {
           handleVideoAds(player);
@@ -446,8 +601,11 @@
         document.documentElement.style.setProperty('overflow-y', 'auto', 'important');
       }
 
-      // Resume HTML5 video playback
-      const video = document.querySelector('video.html5-main-video') || document.querySelector('video');
+      // Resume HTML5 video playback ONLY on the active watch player (never hidden/homepage videos)
+      const activePlayer = getActiveWatchPlayer();
+      const video =
+        activePlayer &&
+        (activePlayer.querySelector('video.html5-main-video') || activePlayer.querySelector('video'));
       if (video && video.paused) {
         video.play().catch(() => {});
       }
@@ -459,8 +617,12 @@
   function runSyncCheck() {
     if (shieldDisposed) return;
     dismissEnforcementModal();
-    const player = document.querySelector('.html5-video-player');
-    if (player) attachPlayerHooks(player);
+    const player = getActiveWatchPlayer();
+    if (player) {
+      attachPlayerHooks(player);
+    } else if (observedPlayer) {
+      detachPlayerObservers();
+    }
     cleanupAdGridSlots();
   }
 
@@ -517,11 +679,8 @@
   function onNavigateStart() {
     if (shieldDisposed) return;
     wasAdActive = false;
-    unbindCurrentVideo();
-    const video = document.querySelector('video.html5-main-video') || document.querySelector('video');
-    if (video && video.muted) {
-      video.muted = false;
-    }
+    detachPlayerObservers();
+    silenceHiddenAdMedia();
   }
 
   window.addEventListener('nabla-context-invalidated', disposeOrphanedShield, { once: true });
