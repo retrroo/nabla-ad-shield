@@ -150,10 +150,12 @@
   try {
     let initialDataCloned = false;
 
+    let initialPlayerResponseCloned = false;
+
     const nextChunkProxyHandler = {
       apply(target, thisArg, args) {
         const chunk = args[0];
-        if (typeof chunk?.value === 'string' && (chunk.value.includes('playerResponse') || chunk.value.includes('adPlacements') || chunk.value.includes('adSlots') || chunk.value.includes('muteOnStart'))) {
+        if (typeof chunk?.value === 'string' && (chunk.value.includes('playerResponse') || chunk.value.includes('adPlacements') || chunk.value.includes('adSlots') || chunk.value.includes('playerAds') || chunk.value.includes('muteOnStart'))) {
           try {
             let str = chunk.value;
             if (isWatchPlaybackContext() && (str.includes('"muteOnStart":true') || str.includes('"muteOnStart": true'))) {
@@ -162,8 +164,8 @@
                 str = str.replace('"youThereRenderer":', '"no_youThereRenderer":');
               }
             }
-            if (/"(adPlacements|adSlots|playerAds)":/.test(str)) {
-              str = str.replace(/"(adPlacements|adSlots|playerAds)":/g, '"no_ads":');
+            if (/"(adPlacements|adSlots|playerAds)"\s*:\s*\[/.test(str)) {
+              str = str.replace(/"(adPlacements|adSlots|playerAds)"(\s*:\s*\[)/g, '"no_ads"$2');
               emitMainLog('Blocked YouTube ad payload in streaming response', { source: 'stream-next' });
             }
             chunk.value = str;
@@ -179,10 +181,11 @@
         const res = Reflect.apply(target, thisArg, args);
         if (res?.responseContext) {
           try {
-            if (res.adPlacements || res.adSlots || res.playerAds) {
-              delete res.adPlacements;
-              delete res.adSlots;
-              delete res.playerAds;
+            let prunedJspb = false;
+            if (Array.isArray(res.adPlacements)) { delete res.adPlacements; prunedJspb = true; }
+            if (Array.isArray(res.adSlots)) { delete res.adSlots; prunedJspb = true; }
+            if (Array.isArray(res.playerAds)) { delete res.playerAds; prunedJspb = true; }
+            if (prunedJspb) {
               emitMainLog('Blocked YouTube ad payload in JSPB constructor', { source: 'jspbResponseCtor' });
             }
             if (isWatchPlaybackContext()) {
@@ -211,6 +214,10 @@
           if (!initialDataCloned && window.ytInitialData) {
             window.ytInitialData = pruneAdObject(origJsonParse(origJsonStringify(window.ytInitialData)));
             initialDataCloned = true;
+          }
+          if (!initialPlayerResponseCloned && window.ytInitialPlayerResponse) {
+            window.ytInitialPlayerResponse = pruneAdObject(window.ytInitialPlayerResponse);
+            initialPlayerResponseCloned = true;
           }
         } catch (e) {}
 
@@ -252,7 +259,8 @@
     'carouselAdRenderer',
     'primetimePromoRenderer',
     'promotedSparklesWebRenderer',
-    'promotedVideoRenderer'
+    'promotedVideoRenderer',
+    'compactPromotedVideoRenderer'
   ]);
 
   const BROWSE_CONTAINER_KEYS = [
@@ -275,7 +283,6 @@
     'appendContinuationItemsAction',
     'reloadContinuationItemsCommand',
     'content',
-    'results',
     'primaryResults'
   ];
 
@@ -286,7 +293,9 @@
   ];
 
   const BROWSE_AD_TEXT_HINT_REGEX =
-    /"(videoMastheadAdV3Renderer|videoMastheadAdRenderer|webMastheadAdRenderer|mastheadAdRenderer|adSlotRenderer|inFeedAdLayoutRenderer|displayAdRenderer|brandVideoShelfRenderer|brandVideoSingletonRenderer|primetimePromoRenderer)"/;
+    /"(videoMastheadAdV3Renderer|videoMastheadAdRenderer|webMastheadAdRenderer|mastheadAdRenderer|adSlotRenderer|inFeedAdLayoutRenderer|displayAdRenderer|brandVideoShelfRenderer|brandVideoSingletonRenderer|primetimePromoRenderer|compactPromotedVideoRenderer)"/;
+
+  const AD_ARRAY_KEY_TEXT_REGEX = /"(adPlacements|adSlots|playerAds)"(\s*:\s*\[)/g;
 
   function hasAnyBrowseAdKey(obj) {
     if (!obj || typeof obj !== 'object') return false;
@@ -364,7 +373,7 @@
           removed = true;
           continue;
         }
-        if (entry && typeof entry === 'object' && !entry.videoRenderer && !entry.richItemRenderer) {
+        if (entry && typeof entry === 'object' && !entry.videoRenderer && !entry.richItemRenderer && !entry.compactVideoRenderer && !entry.lockupViewModel) {
           if (pruneBrowseAdTree(entry, seen, depth + 1)) removed = true;
         }
         filtered.push(entry);
@@ -372,6 +381,29 @@
       if (filtered.length !== beforeLen) {
         node.continuationItems = filtered;
       }
+    }
+
+    // Filter watch sidebar secondaryResults.results arrays (adSlotRenderer, compactPromotedVideoRenderer)
+    // while keeping organic compactVideoRenderer / lockupViewModel items intact
+    if (Array.isArray(node.results)) {
+      const beforeLen = node.results.length;
+      const filtered = [];
+      for (let i = 0; i < beforeLen; i++) {
+        const entry = node.results[i];
+        if (isBrowseAdItem(entry)) {
+          removed = true;
+          continue;
+        }
+        if (entry && typeof entry === 'object' && !entry.compactVideoRenderer && !entry.videoRenderer && !entry.lockupViewModel) {
+          if (pruneBrowseAdTree(entry, seen, depth + 1)) removed = true;
+        }
+        filtered.push(entry);
+      }
+      if (filtered.length !== beforeLen) {
+        node.results = filtered;
+      }
+    } else if (node.results && typeof node.results === 'object') {
+      if (pruneBrowseAdTree(node.results, seen, depth + 1)) removed = true;
     }
 
     for (let i = 0; i < BROWSE_CONTAINER_KEYS.length; i++) {
@@ -398,13 +430,13 @@
   function stripAdKeysFromString(str) {
     if (typeof str !== 'string') return str;
     let modified = str;
-    if (
-      modified.includes('"adPlacements"') ||
-      modified.includes('"adSlots"') ||
-      modified.includes('"playerAds"')
-    ) {
+    // Strictly replace ONLY array values (:[) so YouTube's 5.00s boolean honeypot canary
+    // ({"adPlacements":true,"playerAds":true,...}) stays 100% unmodified with zero logs!
+    AD_ARRAY_KEY_TEXT_REGEX.lastIndex = 0;
+    if (AD_ARRAY_KEY_TEXT_REGEX.test(modified)) {
+      AD_ARRAY_KEY_TEXT_REGEX.lastIndex = 0;
       emitMainLog('Blocked YouTube ad payload in network response', { source: 'fetch-text' });
-      modified = modified.replace(/"(adPlacements|adSlots|playerAds)"/g, '"no_ads"');
+      modified = modified.replace(AD_ARRAY_KEY_TEXT_REGEX, '"no_ads"$2');
     }
     if (
       isWatchPlaybackContext() &&
@@ -428,11 +460,13 @@
     if (!obj || typeof obj !== 'object') return obj;
     try {
       let pruned = false;
-      if (!obj.streamingData?.serverAbrStreamingUrl) {
-        if ('adPlacements' in obj) { delete obj.adPlacements; pruned = true; }
-        if ('adSlots' in obj) { delete obj.adSlots; pruned = true; }
-        if ('playerAds' in obj) { delete obj.playerAds; pruned = true; }
-      }
+      // Prune adPlacements/adSlots/playerAds unconditionally (including SABR serverAbrStreamingUrl
+      // & /youtubei/v1/player/ad_break responses), STRICTLY requiring Array.isArray() so
+      // YouTube's 5.00s boolean honeypot canary (adPlacements: true, playerAds: true) is untouched!
+      if (Array.isArray(obj.adPlacements)) { delete obj.adPlacements; pruned = true; }
+      if (Array.isArray(obj.adSlots)) { delete obj.adSlots; pruned = true; }
+      if (Array.isArray(obj.playerAds)) { delete obj.playerAds; pruned = true; }
+
       if (isWatchPlaybackContext()) {
         if (obj.playerConfig?.audioConfig?.muteOnStart) {
           delete obj.playerConfig.audioConfig.muteOnStart;
@@ -470,7 +504,7 @@
     return obj;
   }
 
-  // Transparent ytInitialData trap: prunes homepage Masthead & in-feed ad slots before Polymer mounts them
+  // Transparent ytInitialData trap: prunes homepage Masthead, sidebar & in-feed ad slots before Polymer mounts them
   try {
     let _ytInitialData = window.ytInitialData ? pruneAdObject(window.ytInitialData) : window.ytInitialData;
     const ytDataDesc = Object.getOwnPropertyDescriptor(window, 'ytInitialData');
@@ -483,6 +517,27 @@
         },
         set(val) {
           _ytInitialData = pruneAdObject(val);
+        }
+      });
+    }
+  } catch (e) {}
+
+  // Transparent ytInitialPlayerResponse trap: prunes inline cold /watch adPlacements/adSlots/playerAds
+  // BEFORE #movie_player initializes (fixes cold-load & F5 reload SABR pre-roll leaks)
+  try {
+    let _ytInitialPlayerResponse = window.ytInitialPlayerResponse
+      ? pruneAdObject(window.ytInitialPlayerResponse)
+      : window.ytInitialPlayerResponse;
+    const ytPlayerDesc = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse');
+    if (!ytPlayerDesc || ytPlayerDesc.configurable !== false) {
+      Object.defineProperty(window, 'ytInitialPlayerResponse', {
+        configurable: true,
+        enumerable: true,
+        get() {
+          return _ytInitialPlayerResponse;
+        },
+        set(val) {
+          _ytInitialPlayerResponse = pruneAdObject(val);
         }
       });
     }

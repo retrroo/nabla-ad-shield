@@ -48,10 +48,19 @@
     ytd-banner-promo-renderer,
     ytd-statement-banner-renderer,
     ytd-display-ad-renderer,
+    ytd-in-player-ad-layout-renderer,
+    #player-ads,
+    ytd-action-companion-ad-renderer,
     .ytd-action-companion-ad-renderer,
     ytd-companion-slot-renderer,
     ytd-player-legacy-desktop-watch-ads-renderer,
     ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"],
+    ytw-ad-avatar-lockup-view-model,
+    feed-ad-metadata-view-model,
+    ad-badge-view-model,
+    ytd-merch-shelf-renderer,
+    #shopping-timely-shelf,
+    yt-overlay-product-sticker,
     .ytp-ad-progress-list {
       display: none !important;
       content-visibility: hidden !important;
@@ -96,9 +105,28 @@
       pointer-events: none !important;
     }
 
-    /* 3. Visual Ad Stream Cloak: hides fast-forwarding ad frames without breaking DOM layout or offsetParent */
+    /* 3. Visual Ad Stream Cloak: hides frozen ad posters (.ytp-cued-thumbnail-overlay),
+       2026 end-cap interstitials (.ytp-video-interstitial-buttoned-centered-layout), and
+       .ytp-ad-module via opacity: 0 (NOT display: none) so skip buttons stay measurable & clickable */
     .html5-video-player.ad-showing video.html5-main-video,
     .html5-video-player.ad-interrupting video.html5-main-video,
+    .html5-video-player.ad-showing .ytp-ad-module,
+    .html5-video-player.ad-interrupting .ytp-ad-module,
+    .html5-video-player.ad-showing .ytp-cued-thumbnail-overlay,
+    .html5-video-player.ad-interrupting .ytp-cued-thumbnail-overlay,
+    .html5-video-player.ad-showing .ytp-video-interstitial-buttoned-centered-layout,
+    .html5-video-player.ad-interrupting .ytp-video-interstitial-buttoned-centered-layout,
+    .ytp-video-interstitial-buttoned-centered-layout,
+    .html5-video-player.ad-showing .ytp-ad-action-interstitial-background-container,
+    .html5-video-player.ad-interrupting .ytp-ad-action-interstitial-background-container,
+    .html5-video-player.ad-showing .ytp-ad-overlay-container,
+    .html5-video-player.ad-interrupting .ytp-ad-overlay-container,
+    .html5-video-player.ad-showing .ytp-ad-persistent-progress-bar-container,
+    .html5-video-player.ad-interrupting .ytp-ad-persistent-progress-bar-container,
+    .html5-video-player.ad-showing .ytp-chrome-top,
+    .html5-video-player.ad-interrupting .ytp-chrome-top,
+    .html5-video-player.ad-showing .ytp-spinner,
+    .html5-video-player.ad-interrupting .ytp-spinner,
     .html5-video-player.ad-showing .ytp-ad-player-overlay-layout,
     .html5-video-player.ad-interrupting .ytp-ad-player-overlay-layout,
     .html5-video-player.ad-showing .ytp-ad-player-overlay,
@@ -332,7 +360,7 @@
   // 4. MSE-Safe Video Ad Fast-Forwarder & Visible-Only Skipper
   let wasAdActive = false;
   let userPlaybackRate = 1.0;
-  let lastSkipClickTime = 0;
+  let lastSkipClickTime = -1000;
   let observedPlayer = null;
   let observedAdModule = null;
   let classObserver = null;
@@ -343,9 +371,11 @@
   const MEDIA_EVENTS = ['play', 'playing', 'timeupdate', 'loadedmetadata', 'durationchange', 'ended'];
 
   const SKIP_BUTTON_SELECTOR =
+    '.ytp-video-interstitial-buttoned-centered-layout button.ytp-skip-ad-button,' +
     'button.ytp-ad-skip-button,' +
     'button.ytp-ad-skip-button-modern,' +
     'button.ytp-skip-ad-button,' +
+    '.ytp-skip-ad-button-modern,' +
     '.ytp-ad-skip-button,' +
     '.ytp-ad-skip-button-modern,' +
     '.ytp-skip-ad-button,' +
@@ -356,18 +386,20 @@
     if (!btn || btn.disabled) return false;
     let el = btn;
     while (el && el !== player && el !== document.body) {
-      if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
+      if (el.hidden || (typeof el.getAttribute === 'function' && el.getAttribute('aria-hidden') === 'true')) {
+        return false;
+      }
       if (el.style && el.style.display === 'none') return false;
-      const cs = window.getComputedStyle(el);
-      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      const cs = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : el.style;
+      if (cs && (cs.display === 'none' || cs.visibility === 'hidden')) return false;
       el = el.parentElement;
     }
-    const rect = btn.getBoundingClientRect();
-    return rect.width > 4 && rect.height > 4;
+    const rect = typeof btn.getBoundingClientRect === 'function' ? btn.getBoundingClientRect() : null;
+    return Boolean(rect && rect.width > 4 && rect.height > 4);
   }
 
   function tryClickVisibleSkip(player) {
-    const now = performance.now();
+    const now = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now();
     if (now - lastSkipClickTime < 200) return;
 
     const root = player || document;
@@ -411,11 +443,11 @@
     }
 
     const video = player.querySelector('video.html5-main-video') || player.querySelector('video');
-    if (!video) return;
 
     if (isAdShowing) {
       if (!wasAdActive) {
-        userPlaybackRate = video.playbackRate && video.playbackRate <= 2 ? video.playbackRate : 1.0;
+        userPlaybackRate =
+          video && video.playbackRate && video.playbackRate <= 2 ? video.playbackRate : 1.0;
         wasAdActive = true;
 
         safeReport(
@@ -423,31 +455,47 @@
           'BLOCKED',
           'In-stream video ad intercepted (cloaked & accelerated)',
           {
-            duration: isFinite(video.duration) ? Number(video.duration.toFixed(2)) : 'loading'
+            duration: video && isFinite(video.duration) ? Number(video.duration.toFixed(2)) : 'loading'
           },
           1
         );
       }
 
-      // 1. Trigger Main-World native player.skipAd() / player.finishAd() immediately
+      // 1. Always click any unlocked skip button immediately (including Visual Mode B end-cap
+      //    interstitials where video has no src / duration === NaN!)
+      tryClickVisibleSkip(player);
+
+      // 2. Trigger Main-World native player.skipAd() / player.finishAd() immediately
       try {
         window.dispatchEvent(new CustomEvent('nabla-terminate-yt-ad'));
       } catch (e) {}
 
-      // 2. Fallback: jump to end of ad if Main-World skipAd didn't terminate it immediately
-      if (isFinite(video.duration) && video.duration > 0.5 && video.currentTime < video.duration - 0.1) {
+      if (!video) return;
+
+      // 3. Fix readyState === 1 SABR freeze: advance playback when paused at readyState >= 1
+      //    so Chromium buffers to readyState >= 2 instead of deadlocking at HAVE_METADATA
+      if (video.paused && video.readyState >= 1) {
+        try {
+          const p = video.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (e) {}
+      }
+
+      // 4. Only seek to end of ad once readyState >= 2 (HAVE_CURRENT_DATA) to avoid SABR stalls
+      if (
+        video.readyState >= 2 &&
+        isFinite(video.duration) &&
+        video.duration > 0.5 &&
+        video.currentTime < video.duration - 0.1
+      ) {
         try {
           video.currentTime = video.duration;
         } catch (e) {}
       }
-
-      // 3. Ensure playback continues
-      if (video.paused && video.readyState >= 2) {
-        video.play().catch(() => {});
-      }
     } else if (wasAdActive) {
       // Ad finished: restore normal playback speed immediately (never override mute state)
       wasAdActive = false;
+      if (!video) return;
 
       try {
         video.playbackRate = userPlaybackRate > 0 && userPlaybackRate <= 2 ? userPlaybackRate : 1.0;
@@ -455,7 +503,10 @@
 
       // Ensure main video resumes smoothly
       if (video.paused) {
-        video.play().catch(() => {});
+        try {
+          const p = video.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        } catch (e) {}
       }
 
       safeReport('YOUTUBE', 'INFO', 'Ad bypassed cleanly. Main video playing.', {}, 0);
