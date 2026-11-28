@@ -38,6 +38,7 @@ const adaptersSrc = read('scripts/site_adapters.js');
 const adaptersCode = stripComments(adaptersSrc);
 const { runDOMSafetyTests } = require('./dom-safety.test');
 const { runPopupShieldTests } = require('./popup-shield.test');
+const { runYouTubeHomepageAudioTests } = require('./youtube-homepage-audio.test');
 
 let passed = 0;
 let failed = 0;
@@ -254,6 +255,25 @@ test('6.2 All <all_urls> content scripts exclude YouTube completely and register
   assert.strictEqual(mainPopupEntry.all_frames, true, 'popup_shield_main.js must run in all_frames for streaming embeds');
 });
 
+test('6.3 YouTube homepage audio guards keep player hooks & muteOnStart stripping strictly watch-scoped', () => {
+  assert(ytShieldCode.includes('getActiveWatchPlayer'), 'youtube_shield.js must scope player hooks via getActiveWatchPlayer');
+  assert(ytShieldCode.includes('silenceHiddenAdMedia'), 'youtube_shield.js must silence hidden ad media via silenceHiddenAdMedia');
+  assert.strictEqual(
+    ytShieldCode.includes("document.querySelector('.html5-video-player')"),
+    false,
+    'youtube_shield.js must NOT use unscoped document.querySelector(\'.html5-video-player\')'
+  );
+  assert.strictEqual(
+    /video\.muted\s*=\s*false/.test(ytShieldCode),
+    false,
+    'youtube_shield.js must NOT blindly set video.muted = false'
+  );
+
+  const ytMainCode = stripComments(ytMainSrc);
+  assert(ytMainCode.includes('isWatchPlaybackContext'), 'youtube_main_world.js must guard muteOnStart with isWatchPlaybackContext');
+  assert(ytMainCode.includes('pruneBrowseAdTree'), 'youtube_main_world.js must prune homepage/browse ad renderers via pruneBrowseAdTree');
+});
+
 // --- Group 7: Modular Site-Adapter Registry ---
 test('7.1 Site-adapter registry isolates X.com, Reddit, Twitch, Amazon, Bol.com, and EU News safely', () => {
   assert(adaptersCode.includes("id: 'x-twitter'"), 'Missing x-twitter adapter');
@@ -317,9 +337,10 @@ test('8.3 manifest.json has no unused scripting permission (Purple Potassium gua
   );
 });
 
-// Run functional behavioral DOM safety & popup shield simulation suites
+// Run functional behavioral DOM safety, popup shield & YouTube homepage audio suites
 runDOMSafetyTests()
   .then(() => runPopupShieldTests())
+  .then(() => runYouTubeHomepageAudioTests())
   .then(() => {
     console.log(`\nAll suites completed. Static/schema: ${passed} passed, ${failed} failed.\n`);
     if (failed > 0) {

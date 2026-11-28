@@ -64,7 +64,12 @@ async function runCheck({ useChrome = false } = {}) {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    const fixtures = ['hostile-stream.html', 'webshop-checkout.html', 'news-and-spa.html'];
+    const fixtures = [
+      'hostile-stream.html',
+      'webshop-checkout.html',
+      'news-and-spa.html',
+      'youtube-homepage-ad.html'
+    ];
     for (const file of fixtures) {
       const resp = await fetch(`${baseUrl}/${file}`);
       if (resp.status !== 200) {
