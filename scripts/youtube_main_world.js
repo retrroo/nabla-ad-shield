@@ -71,8 +71,15 @@
     window.addEventListener(
       'yt-navigate-start',
       (e) => {
-        const u = e?.detail?.url || '';
-        pendingWatchNav = /^\/(watch|live|shorts|embed)\b/.test(u) || u.includes('/watch?');
+        const endpoint = e?.detail?.endpoint;
+        const u =
+          e?.detail?.url ||
+          endpoint?.commandMetadata?.webCommandMetadata?.url ||
+          '';
+        pendingWatchNav =
+          Boolean(endpoint?.watchEndpoint) ||
+          /^\/(watch|live|shorts|embed)\b/.test(u) ||
+          u.includes('/watch?');
       },
       { capture: true, passive: true }
     );
@@ -972,6 +979,47 @@
     // Anti-Canary JSON.parse Proxy:
     // NEVER calls pruneAdObject() here so YouTube's 5.00s _.JYo / _.zB$ synthetic canaries
     // (61,773B fuzzed Array canary + 328B/96B boolean canaries) pass byte-for-byte untouched!
+    // Inspects both top-level playerResponse objects and /youtubei/v1/get_watch envelopes
+    // ({ responseContext, playerResponse, ... } or arrays of items) strictly gated by 11-char videoId.
+    const processParsedPlayerCandidate = (pr) => {
+      if (!pr || typeof pr !== 'object') return false;
+      const vidId = typeof pr.videoDetails?.videoId === 'string' ? pr.videoDetails.videoId : '';
+      const hasRealVideoId = REAL_VIDEO_ID_REGEX.test(vidId);
+      const isFuzzedCanary = Boolean(vidId) && !hasRealVideoId;
+
+      if (!isFuzzedCanary && pr.playabilityStatus) {
+        const pStatus = pr.playabilityStatus.status;
+        if (
+          pStatus !== 'CONTENT_CHECK_REQUIRED' &&
+          (pStatus === 'UNPLAYABLE' ||
+            Boolean(pr.playabilityStatus?.errorScreen?.playerErrorMessageRenderer) ||
+            (hasRealVideoId &&
+              ERROR_MARKERS.some((m) => origStringify(pr.playabilityStatus).includes(m))))
+        ) {
+          const idx = STRATEGIES.indexOf(currentStrategy);
+          setStrategy(idx < 0 ? S_NONE : STRATEGIES[idx + 1] ?? S_NONE);
+          return true;
+        }
+      }
+
+      if (isWatchPlaybackContext() && hasRealVideoId) {
+        if (pr.playerConfig?.audioConfig?.muteOnStart) {
+          delete pr.playerConfig.audioConfig.muteOnStart;
+          if (pr.messages?.[0]?.youThereRenderer) {
+            delete pr.messages[0].youThereRenderer;
+          }
+        }
+        if (pr.audioConfig?.muteOnStart) {
+          delete pr.audioConfig.muteOnStart;
+        }
+      }
+      if (currentStrategy === S_ADTYPE && hasRealVideoId && pr.playerConfig?.granularVariableSpeedConfig) {
+        pr.playerConfig.granularVariableSpeedConfig.maximumPlaybackRate = 200;
+        pr.playerConfig.granularVariableSpeedConfig.minimumPlaybackRate = 25;
+      }
+      return false;
+    };
+
     window.JSON.parse = new Proxy(window.JSON.parse, {
       apply(target, thisArg, args) {
         let parsed = Reflect.apply(target, thisArg, args);
@@ -983,40 +1031,26 @@
             return parsed;
           }
 
-          if (!isShortsOrTv() && currentStrategy !== S_NONE && (parsed.responseContext || parsed.playabilityStatus)) {
-            const vidId = typeof parsed.videoDetails?.videoId === 'string' ? parsed.videoDetails.videoId : '';
-            const hasRealVideoId = REAL_VIDEO_ID_REGEX.test(vidId);
-            const isFuzzedCanary = Boolean(vidId) && !hasRealVideoId;
-
-            if (!isFuzzedCanary && parsed.playabilityStatus) {
-              const pStatus = parsed.playabilityStatus.status;
-              if (
-                pStatus !== 'CONTENT_CHECK_REQUIRED' &&
-                (pStatus === 'UNPLAYABLE' ||
-                  Boolean(parsed.playabilityStatus?.errorScreen?.playerErrorMessageRenderer) ||
-                  (hasRealVideoId &&
-                    ERROR_MARKERS.some((m) => origStringify(parsed.playabilityStatus).includes(m))))
-              ) {
-                const idx = STRATEGIES.indexOf(currentStrategy);
-                setStrategy(idx < 0 ? S_NONE : STRATEGIES[idx + 1] ?? S_NONE);
-                return parsed;
+          if (!isShortsOrTv() && currentStrategy !== S_NONE) {
+            if (Array.isArray(parsed)) {
+              for (let i = 0; i < parsed.length; i++) {
+                const item = parsed[i];
+                if (!item || typeof item !== 'object') continue;
+                const pr =
+                  item.playerResponse && typeof item.playerResponse === 'object'
+                    ? item.playerResponse
+                    : item.videoDetails || item.playabilityStatus
+                    ? item
+                    : null;
+                if (pr && processParsedPlayerCandidate(pr)) return parsed;
               }
-            }
-
-            if (isWatchPlaybackContext() && hasRealVideoId) {
-              if (parsed.playerConfig?.audioConfig?.muteOnStart) {
-                delete parsed.playerConfig.audioConfig.muteOnStart;
-                if (parsed.messages?.[0]?.youThereRenderer) {
-                  delete parsed.messages[0].youThereRenderer;
-                }
-              }
-              if (parsed.audioConfig?.muteOnStart) {
-                delete parsed.audioConfig.muteOnStart;
-              }
-            }
-            if (currentStrategy === S_ADTYPE && hasRealVideoId && parsed.playerConfig?.granularVariableSpeedConfig) {
-              parsed.playerConfig.granularVariableSpeedConfig.maximumPlaybackRate = 200;
-              parsed.playerConfig.granularVariableSpeedConfig.minimumPlaybackRate = 25;
+            } else if (parsed.responseContext || parsed.playabilityStatus || parsed.playerResponse || parsed.videoDetails) {
+              const pr = parsed.videoDetails
+                ? parsed
+                : parsed.playerResponse && typeof parsed.playerResponse === 'object'
+                ? parsed.playerResponse
+                : parsed;
+              processParsedPlayerCandidate(pr);
             }
           }
         } catch (e) {}
