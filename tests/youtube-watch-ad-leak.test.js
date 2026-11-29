@@ -28,6 +28,21 @@ const ytMainWorldCode = fs.readFileSync(YT_MAIN_WORLD_PATH, 'utf8');
 const BOOLEAN_HONEYPOT_CANARY =
   '{"adPlacements":true,"playerAds":true,"playerResponse":{"adPlacements":true,"playerAds":true,"playerConfig": {"audioConfig": {}, "streamSelectionConfig": {}, "webPlayerConfig": {"webPlayerActionsPorting": {}}}},"playerConfig": {"audioConfig": {}, "streamSelectionConfig": {}, "webPlayerConfig": {"webPlayerActionsPorting": {}}}}';
 
+const FUZZED_ARRAY_CANARY_JYO = JSON.stringify({
+  responseContext: { serviceTrackingParams: [] },
+  playabilityStatus: { status: 'by' },
+  streamingData: {
+    formats: [
+      { url: 'https://rr3---sn-n4v7sns7.googlevideo.com/videoplayback?expire=1697267654&source=youtube&requiressl=yes' }
+    ]
+  },
+  playerAds: [{ ad: 'ab' }],
+  videoDetails: { videoId: 'ux' },
+  adPlacements: [{ adPlacementRenderer: { config: 'cd' } }],
+  adSlots: [{ adSlotRenderer: { slot: 'ef' } }],
+  adBreakHeartbeatParams: { hb: 'gh' }
+});
+
 function createWatchSandbox({
   href = 'https://www.youtube.com/watch?v=GOSO604Hhgg',
   pathname = '/watch',
@@ -339,8 +354,9 @@ function createWatchSandbox({
   const sessionStore = new Map();
 
   class MockResponse {
-    constructor(bodyText) {
+    constructor(bodyText, url = '') {
       this._body = String(bodyText);
+      this.url = url;
     }
     text() {
       return Promise.resolve(this._body);
@@ -349,6 +365,31 @@ function createWatchSandbox({
       return Promise.resolve(JSON.parse(this._body));
     }
   }
+
+  class MockXHR {
+    constructor() {
+      this._url = '';
+      this._rawText = '';
+      this._rawResp = null;
+    }
+    setMockPayload(url, rawText, rawResp) {
+      this._url = url;
+      this._rawText = rawText;
+      this._rawResp = rawResp !== undefined ? rawResp : rawText;
+    }
+  }
+  MockXHR.prototype.open = function open(method, url) {
+    this._url = url;
+  };
+  MockXHR.prototype.send = function send() {};
+  Object.defineProperty(MockXHR.prototype, 'responseText', {
+    configurable: true,
+    get() { return this._rawText; }
+  });
+  Object.defineProperty(MockXHR.prototype, 'response', {
+    configurable: true,
+    get() { return this._rawResp; }
+  });
 
   function DocumentCtor() {}
   DocumentCtor.prototype = { visibilityState: 'visible' };
@@ -422,7 +463,7 @@ function createWatchSandbox({
     Array,
     TextEncoder,
     Request: function MockRequest(u, init) { this.url = u; this.init = init; },
-    XMLHttpRequest: function MockXHR() {},
+    XMLHttpRequest: MockXHR,
     console,
     addEventListener(type, fn) {
       if (!winListeners[type]) winListeners[type] = [];
@@ -448,7 +489,6 @@ function createWatchSandbox({
     __nablaReport: () => {}
   };
 
-  sandbox.XMLHttpRequest.prototype = { send() {} };
   sandbox.window = sandbox;
   sandbox.self = sandbox;
   sandbox.top = sandbox;
@@ -506,8 +546,8 @@ async function runYouTubeWatchAdLeakTests() {
     }
   });
 
-  // W.2 SABR (serverAbrStreamingUrl) & /youtubei/v1/player/ad_break Pruning
-  await test('W.2 SABR (serverAbrStreamingUrl) & mid-roll ad_break payloads prune adPlacements/adSlots/playerAds', async () => {
+  // W.2 SABR (serverAbrStreamingUrl), inbound XHR & /youtubei/v1/player/ad_break Pruning (with get_drm_license skip)
+  await test('W.2 SABR, Response & inbound XHR prune adPlacements/adSlots/playerAds while skipping get_drm_license', async () => {
     const { sandbox, cleanup } = createWatchSandbox();
     try {
       vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
@@ -521,38 +561,71 @@ async function runYouTubeWatchAdLeakTests() {
         videoDetails: { videoId: 'GOSO604Hhgg' }
       };
 
-      const viaJson = await new sandbox.Response(JSON.stringify(sabrPlayerPayload)).json();
+      const viaJson = await new sandbox.Response(
+        JSON.stringify(sabrPlayerPayload),
+        'https://www.youtube.com/youtubei/v1/player?prettyPrint=false'
+      ).json();
       assert.strictEqual(viaJson.adPlacements, undefined, 'SABR Response.json() did NOT prune adPlacements');
       assert.strictEqual(viaJson.adSlots, undefined, 'SABR Response.json() did NOT prune adSlots');
       assert.strictEqual(viaJson.playerAds, undefined, 'SABR Response.json() did NOT prune playerAds');
-
-      const viaParse = sandbox.JSON.parse(JSON.stringify(sabrPlayerPayload));
-      assert.strictEqual(viaParse.adPlacements, undefined, 'SABR JSON.parse() did NOT prune adPlacements');
-      assert.strictEqual(viaParse.adSlots, undefined, 'SABR JSON.parse() did NOT prune adSlots');
-      assert.strictEqual(viaParse.playerAds, undefined, 'SABR JSON.parse() did NOT prune playerAds');
 
       const adBreakPayload = {
         responseContext: { serviceTrackingParams: [] },
         playerAds: [{ playerBytesAdLayoutRenderer: {} }],
         adSlots: [{ adSlotRenderer: {} }]
       };
-      const adBreakJson = await new sandbox.Response(JSON.stringify(adBreakPayload)).json();
-      const adBreakText = await new sandbox.Response(JSON.stringify(adBreakPayload)).text();
+      const adBreakJson = await new sandbox.Response(
+        JSON.stringify(adBreakPayload),
+        'https://www.youtube.com/youtubei/v1/player/ad_break?prettyPrint=false'
+      ).json();
+      const adBreakText = await new sandbox.Response(
+        JSON.stringify(adBreakPayload),
+        'https://www.youtube.com/youtubei/v1/player/ad_break?prettyPrint=false'
+      ).text();
       assert.strictEqual(adBreakJson.playerAds, undefined, 'ad_break Response.json() must prune playerAds');
       assert.strictEqual(adBreakJson.adSlots, undefined, 'ad_break Response.json() must prune adSlots');
       assert.strictEqual(adBreakText.includes('"playerAds"'), false, 'ad_break Response.text() must strip playerAds');
+
+      // Inbound XMLHttpRequest responseText (string) & response (object) pruning
+      const xhr = new sandbox.XMLHttpRequest();
+      const playerUrl = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false';
+      xhr.open('POST', playerUrl);
+      xhr.setMockPayload(playerUrl, JSON.stringify(sabrPlayerPayload), JSON.parse(JSON.stringify(sabrPlayerPayload)));
+      xhr.send('{}');
+
+      const xhrText = xhr.responseText;
+      assert.strictEqual(xhrText.includes('"adPlacements"'), false, 'Inbound XHR responseText did NOT strip adPlacements');
+      assert.strictEqual(xhrText.includes('"adSlots"'), false, 'Inbound XHR responseText did NOT strip adSlots');
+      assert.strictEqual(xhrText.includes('"playerAds"'), false, 'Inbound XHR responseText did NOT strip playerAds');
+
+      const xhrObj = xhr.response;
+      assert.strictEqual(xhrObj.adPlacements, undefined, 'Inbound XHR response object did NOT prune adPlacements');
+      assert.strictEqual(xhrObj.adSlots, undefined, 'Inbound XHR response object did NOT prune adSlots');
+      assert.strictEqual(xhrObj.playerAds, undefined, 'Inbound XHR response object did NOT prune playerAds');
+
+      // get_drm_license MUST be skipped by both Response and XMLHttpRequest
+      const drmUrl = 'https://www.youtube.com/youtubei/v1/player/get_drm_license';
+      const drmResp = await new sandbox.Response(JSON.stringify(sabrPlayerPayload), drmUrl).json();
+      assert.strictEqual(Array.isArray(drmResp.adPlacements), true, 'get_drm_license Response must NOT be pruned');
+
+      const drmXhr = new sandbox.XMLHttpRequest();
+      drmXhr.open('POST', drmUrl);
+      drmXhr.setMockPayload(drmUrl, JSON.stringify(sabrPlayerPayload), JSON.parse(JSON.stringify(sabrPlayerPayload)));
+      assert.strictEqual(drmXhr.responseText.includes('"adPlacements"'), true, 'get_drm_license XHR responseText must NOT be modified');
+      assert.strictEqual(Array.isArray(drmXhr.response.adPlacements), true, 'get_drm_license XHR response must NOT be modified');
     } finally {
       cleanup();
     }
   });
 
-  // W.3 YouTube 5.00s Boolean Honeypot Canary Protection (#41)
-  await test('W.3 YouTube 5.00s boolean honeypot canary is NEVER mutated and emits ZERO logs', async () => {
+  // W.3 YouTube 5.00s Boolean + 61KB _.JYo Array Honeypot Canary Protection (#41, #57)
+  await test('W.3 Both boolean canary and _.JYo fuzzed Array canary pass JSON.parse 100% UNMUTATED with ZERO logs', async () => {
     const { sandbox, mainLogs, cleanup } = createWatchSandbox();
     try {
       vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
       mainLogs.length = 0;
 
+      // 1) 328B boolean canary
       const parsed = sandbox.JSON.parse(BOOLEAN_HONEYPOT_CANARY);
       assert.strictEqual(parsed.adPlacements, true, 'JSON.parse mutated boolean canary adPlacements');
       assert.strictEqual(parsed.playerAds, true, 'JSON.parse mutated boolean canary playerAds');
@@ -567,10 +640,18 @@ async function runYouTubeWatchAdLeakTests() {
       assert.strictEqual(respText.includes('"adPlacements":true'), true, 'Response.text rewrote boolean canary adPlacements');
       assert.strictEqual(respText.includes('"playerAds":true'), true, 'Response.text rewrote boolean canary playerAds');
 
+      // 2) _.JYo procedural fuzzed Array canary (videoId:"ux", playabilityStatus:"by", Array adPlacements/adSlots/playerAds)
+      const fuzzed = sandbox.JSON.parse(FUZZED_ARRAY_CANARY_JYO);
+      assert.strictEqual(Array.isArray(fuzzed.adPlacements) && fuzzed.adPlacements.length === 1, true, 'JSON.parse mutated _.JYo Array canary adPlacements!');
+      assert.strictEqual(Array.isArray(fuzzed.adSlots) && fuzzed.adSlots.length === 1, true, 'JSON.parse mutated _.JYo Array canary adSlots!');
+      assert.strictEqual(Array.isArray(fuzzed.playerAds) && fuzzed.playerAds.length === 1, true, 'JSON.parse mutated _.JYo Array canary playerAds!');
+      assert.strictEqual(fuzzed.videoDetails.videoId, 'ux', '_.JYo videoDetails.videoId altered');
+      assert.strictEqual(fuzzed.playabilityStatus.status, 'by', '_.JYo playabilityStatus.status altered');
+
       assert.strictEqual(
         mainLogs.length,
         0,
-        `Boolean honeypot canary triggered ${mainLogs.length} fake nabla-yt-main-log event(s)!`
+        `Honeypot canaries triggered ${mainLogs.length} fake nabla-yt-main-log event(s)!`
       );
     } finally {
       cleanup();
@@ -762,6 +843,95 @@ async function runYouTubeWatchAdLeakTests() {
       assert.strictEqual(/video\.muted\s*=\s*true/.test(stripped), false, 'Forbidden video.muted = true found!');
     } finally {
       cleanup();
+    }
+  });
+
+  // W.7 Cold SABR VariantA 1-Shot loadVideoById Reload (with &t=1m30s & negative guards)
+  await test('W.7 Cold SABR ytInitialPlayerResponse triggers 1-shot loadVideoById(vid, 90) on /watch and NEVER on / or [hidden]', async () => {
+    // Case A: Cold /watch?v=GOSO604Hhgg&t=1m30s -> triggers loadVideoById('GOSO604Hhgg', 90) exactly once
+    {
+      const { sandbox, doc, cleanup } = createWatchSandbox({
+        href: 'https://www.youtube.com/watch?v=GOSO604Hhgg&t=1m30s',
+        pathname: '/watch',
+        search: '?v=GOSO604Hhgg&t=1m30s'
+      });
+      try {
+        const loadCalls = [];
+        const watchFlexy = doc.createElement('ytd-watch-flexy');
+        const player = doc.createElement('div');
+        player.setAttribute('id', 'movie_player');
+        player.className = 'html5-video-player';
+        player.loadVideoById = (vidId, startSeconds) => {
+          loadCalls.push({ vidId, startSeconds });
+        };
+        player.getPlayerResponse = () => sandbox.window.ytInitialPlayerResponse;
+        player.getVideoData = () => ({ video_id: 'GOSO604Hhgg' });
+        player.getCurrentTime = () => 0;
+
+        watchFlexy.appendChild(player);
+        doc.body.appendChild(watchFlexy);
+
+        vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
+
+        sandbox.window.ytInitialPlayerResponse = {
+          responseContext: { serviceTrackingParams: [] },
+          streamingData: { serverAbrStreamingUrl: 'https://rr1---sn.googlevideo.com/videoplayback?sabr=1' },
+          adPlacements: [{ adPlacementRenderer: {} }],
+          videoDetails: { videoId: 'GOSO604Hhgg' }
+        };
+
+        assert.strictEqual(sandbox.window.ytInitialPlayerResponse.adPlacements, undefined, 'Cold SABR adPlacements must be pruned');
+
+        sandbox.dispatchEvent(new sandbox.CustomEvent('yt-player-updated'));
+        doc.dispatchEvent({ type: 'DOMContentLoaded' });
+        await new Promise((r) => setTimeout(r, 550));
+        sandbox.dispatchEvent(new sandbox.CustomEvent('yt-player-updated'));
+
+        assert.strictEqual(loadCalls.length, 1, `Expected exactly 1 loadVideoById call, got ${loadCalls.length}`);
+        assert.strictEqual(loadCalls[0].vidId, 'GOSO604Hhgg', 'loadVideoById received wrong videoId');
+        assert.strictEqual(loadCalls[0].startSeconds, 90, 'loadVideoById must parse &t=1m30s as 90 seconds');
+      } finally {
+        cleanup();
+      }
+    }
+
+    // Case B: Negative guard — homepage / with ytd-watch-flexy[hidden] must NEVER call loadVideoById
+    {
+      const { sandbox, doc, cleanup } = createWatchSandbox({
+        href: 'https://www.youtube.com/',
+        pathname: '/',
+        search: ''
+      });
+      try {
+        const loadCalls = [];
+        const hiddenWatch = doc.createElement('ytd-watch-flexy');
+        hiddenWatch.setAttribute('hidden', '');
+        const player = doc.createElement('div');
+        player.setAttribute('id', 'movie_player');
+        player.className = 'html5-video-player';
+        player.loadVideoById = (vidId, startSeconds) => {
+          loadCalls.push({ vidId, startSeconds });
+        };
+        hiddenWatch.appendChild(player);
+        doc.body.appendChild(hiddenWatch);
+
+        vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
+
+        sandbox.window.ytInitialPlayerResponse = {
+          responseContext: { serviceTrackingParams: [] },
+          streamingData: { serverAbrStreamingUrl: 'https://rr1---sn.googlevideo.com/videoplayback?sabr=1' },
+          adPlacements: [{ adPlacementRenderer: {} }],
+          videoDetails: { videoId: 'GOSO604Hhgg' }
+        };
+
+        sandbox.dispatchEvent(new sandbox.CustomEvent('yt-player-updated'));
+        doc.dispatchEvent({ type: 'DOMContentLoaded' });
+        await new Promise((r) => setTimeout(r, 550));
+
+        assert.strictEqual(loadCalls.length, 0, 'Cold SABR reload must NEVER run on homepage / or hidden ytd-watch-flexy[hidden]');
+      } finally {
+        cleanup();
+      }
     }
   });
 

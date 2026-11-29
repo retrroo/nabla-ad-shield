@@ -290,6 +290,19 @@ test('6.4 YouTube watch-ad guards lock ytInitialPlayerResponse trap, SABR prunin
     ytMainCode.includes('Array.isArray(obj.adPlacements)') || ytMainCode.includes('Array.isArray(obj[key])'),
     'youtube_main_world.js must require Array.isArray before deleting adPlacements/adSlots/playerAds (boolean honeypot protection)'
   );
+  const jsonParseSection = ytMainCode.match(/window\.JSON\.parse\s*=\s*new Proxy\(window\.JSON\.parse,\s*\{[\s\S]*?\n\s*\}\);/);
+  assert(jsonParseSection, 'Missing window.JSON.parse proxy in youtube_main_world.js');
+  assert.strictEqual(
+    jsonParseSection[0].includes('pruneAdObject(parsed)'),
+    false,
+    'window.JSON.parse proxy must NOT call pruneAdObject(parsed) (avoids _.JYo canary & 403 penalty)'
+  );
+  assert(
+    ytMainCode.includes('XMLHttpRequest.prototype') &&
+      ytMainCode.includes('responseText') &&
+      ytMainCode.includes('get_drm_license'),
+    'youtube_main_world.js must hook inbound XMLHttpRequest responseText/response pruning and skip get_drm_license'
+  );
 
   const handleVideoAdsMatch = ytShieldCode.match(/function handleVideoAds\(player\)\s*\{[\s\S]*?\n  \}/);
   assert(handleVideoAdsMatch, 'Missing handleVideoAds(player) in youtube_shield.js');
