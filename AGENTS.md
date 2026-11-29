@@ -17,12 +17,13 @@ Use a hybrid mix of **Gemini 4 Carbon**, **Gemini 4 Hydrogen**, and **Gemini 4 N
 | :--- | :--- | :--- | :--- | :--- |
 | **Coordinator** | `coordinator` | `gemini-4-neon-xhigh` | Architecture, code reviews, merges, release packaging & model routing | `manifest.json`, `background.js`, final sign-off |
 | **Research** | `rd-researcher` | `gemini-4-carbon-medium` | Deep YouTube Botguard/SSAI or obfuscated popunder reverse-engineering -> `gemini-4-neon-high` | Research reports, upstream filter & popunder intelligence |
-| **R&D / Core Infra** | `dev-core` | `gemini-4-neon-high` | Extremely complex `MAIN`-world anti-adblock races -> `gemini-4-hydrogen-xhigh` | `scripts/popup_shield_main.js`, `scripts/site_adapters.js`, `scripts/cosmetic.js`, `rules/*`, `tools/*` |
+| **R&D / Core Infra** | `dev-core` | `gemini-4-neon-high` | Extremely complex `MAIN`-world anti-adblock races -> `gemini-4-hydrogen-xhigh` | `scripts/youtube_main_world.js`, `scripts/youtube_shield.js`, `scripts/popup_shield_main.js`, `scripts/site_adapters.js`, `scripts/cosmetic.js`, `rules/*`, `tools/*` |
 | **Test Harness / QA** | `qa-harness` | `gemini-4-hydrogen-medium` | Complex real-Chrome CDP / E2E extension test debugging -> `gemini-4-hydrogen-high` | `tests/*`, `tests/fixtures/*`, E2E & DOM regression suites |
 | **Live Site QA** | `live-qa` | `gemini-4-carbon-low` | Live site breakage root-cause investigation -> `gemini-4-carbon-high` | Multi-site compatibility audits & real-world irritation hunting |
+| **YouTube Video QA** | `yt-video-qa` | `gemini-4-carbon-high` | Multi-profile Chrome video-watching soak tests, SABR/ad-pod & screenshot verification | Real-Chrome YouTube video soak testing & visual ad-leak verification |
 
 **Swarm Standby & Efficiency Rules**:
-- Keep all 4 specialist agents as **permanent standby members** (do NOT `kill` them at sprint end; let them sleep in `waiting` state).
+- Keep all 5 specialist agents as **permanent standby members** (do NOT `kill` them at sprint end; let them sleep in `waiting` state).
 - Use `swarm(action="model", name="...", model="...")` to dynamically scale a standby worker up or down between Carbon/Hydrogen/Neon `low`/`medium`/`high`/`xhigh` based on task complexity.
 - Avoid noisy `@all` broadcasts; @mention only the exact worker(s) needed.
 
