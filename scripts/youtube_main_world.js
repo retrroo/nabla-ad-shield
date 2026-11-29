@@ -95,6 +95,96 @@
 
   const origJsonParse = window.JSON.parse;
   const origJsonStringify = window.JSON.stringify;
+  const REAL_VIDEO_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+  const YT_PRUNABLE_URL_REGEX =
+    /youtubei\/v1\/(player|get_watch|next|browse|search|resolve_url)|\/watch\?[tv]=|\/playlist\?list=/i;
+
+  function isPrunableYouTubeUrl(url, allowEmpty = false) {
+    if (!url || typeof url !== 'string') return allowEmpty;
+    if (url.includes('get_drm_license')) return false;
+    return YT_PRUNABLE_URL_REGEX.test(url);
+  }
+
+  function parseStartTimeSeconds() {
+    try {
+      const raw = new URLSearchParams(location.search).get('t');
+      if (!raw) return 0;
+      if (/^\d+$/.test(raw)) return parseInt(raw, 10) || 0;
+      let total = 0;
+      const h = raw.match(/(\d+)h/i);
+      const m = raw.match(/(\d+)m/i);
+      const s = raw.match(/(\d+)s/i);
+      if (h) total += parseInt(h[1], 10) * 3600;
+      if (m) total += parseInt(m[1], 10) * 60;
+      if (s) total += parseInt(s[1], 10);
+      if (total > 0) return total;
+      const parsed = parseInt(raw, 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+    } catch (e) {
+      return 0;
+    }
+  }
+
+  let coldSabrReloadVid = null;
+  const coldSabrReloadedVids = new Set();
+
+  function inspectColdSabrPlayerResponse(val) {
+    try {
+      if (
+        val &&
+        typeof val === 'object' &&
+        Boolean(val.streamingData?.serverAbrStreamingUrl) &&
+        (Array.isArray(val.adPlacements) || Array.isArray(val.adSlots) || Array.isArray(val.playerAds))
+      ) {
+        const vid =
+          (typeof val.videoDetails?.videoId === 'string' && REAL_VIDEO_ID_REGEX.test(val.videoDetails.videoId)
+            ? val.videoDetails.videoId
+            : null) || new URLSearchParams(location.search).get('v');
+        if (vid && !coldSabrReloadedVids.has(vid)) {
+          coldSabrReloadVid = vid;
+        }
+      }
+    } catch (e) {}
+  }
+
+  function tryColdSabrReload() {
+    try {
+      if (!coldSabrReloadVid) return false;
+      if (location.pathname !== '/watch') return false;
+
+      const urlVid = new URLSearchParams(location.search).get('v');
+      const targetVid = urlVid || coldSabrReloadVid;
+      if (!targetVid || targetVid !== coldSabrReloadVid || coldSabrReloadedVids.has(targetVid)) {
+        return false;
+      }
+
+      const player = document.getElementById('movie_player');
+      if (!player || typeof player.loadVideoById !== 'function') return false;
+      if (typeof player.closest === 'function' && player.closest('ytd-watch-flexy[hidden], [hidden]')) {
+        return false;
+      }
+
+      const ageGate = document.querySelector?.(
+        'yt-playability-error-supported-renderers#error-screen a[href^="//support.google.com/youtube/answer/2802245"]'
+      );
+      if (ageGate) return false;
+
+      const status = player.getPlayerResponse?.()?.playabilityStatus?.status;
+      if (status === 'LOGIN_REQUIRED' || status === 'CONTENT_CHECK_REQUIRED') return false;
+
+      coldSabrReloadedVids.add(targetVid);
+      coldSabrReloadVid = null;
+      const startSec = parseStartTimeSeconds();
+      player.loadVideoById(targetVid, startSec);
+      emitMainLog('Reloaded cold SABR stream with clean signed parameters', {
+        videoId: targetVid,
+        startSec
+      });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
 
   let lastLogTime = 0;
   function emitMainLog(message, details = {}) {
@@ -459,10 +549,32 @@
   function pruneAdObject(obj) {
     if (!obj || typeof obj !== 'object') return obj;
     try {
+      if (Array.isArray(obj)) {
+        for (let i = 0; i < obj.length; i++) {
+          const item = obj[i];
+          if (item && typeof item === 'object') {
+            if (item.playerResponse && typeof item.playerResponse === 'object') {
+              pruneAdObject(item.playerResponse);
+            }
+            if (item.response && typeof item.response === 'object') {
+              pruneAdObject(item.response);
+            }
+            if (
+              Array.isArray(item.adPlacements) ||
+              Array.isArray(item.adSlots) ||
+              Array.isArray(item.playerAds)
+            ) {
+              pruneAdObject(item);
+            }
+          }
+        }
+        return obj;
+      }
+
       let pruned = false;
       // Prune adPlacements/adSlots/playerAds unconditionally (including SABR serverAbrStreamingUrl
       // & /youtubei/v1/player/ad_break responses), STRICTLY requiring Array.isArray() so
-      // YouTube's 5.00s boolean honeypot canary (adPlacements: true, playerAds: true) is untouched!
+      // YouTube's boolean honeypot canary (adPlacements: true, playerAds: true) is untouched!
       if (Array.isArray(obj.adPlacements)) { delete obj.adPlacements; pruned = true; }
       if (Array.isArray(obj.adSlots)) { delete obj.adSlots; pruned = true; }
       if (Array.isArray(obj.playerAds)) { delete obj.playerAds; pruned = true; }
@@ -477,6 +589,9 @@
       }
       if (obj.playerResponse && typeof obj.playerResponse === 'object') {
         pruneAdObject(obj.playerResponse);
+      }
+      if (obj.endpoint?.watchEndpoint?.unserializedPrefetchData?.playerResponse) {
+        pruneAdObject(obj.endpoint.watchEndpoint.unserializedPrefetchData.playerResponse);
       }
       if (obj.auxiliaryUi?.messageRenderers?.bkaEnforcementMessageViewModel) {
         delete obj.auxiliaryUi.messageRenderers.bkaEnforcementMessageViewModel;
@@ -523,11 +638,14 @@
   } catch (e) {}
 
   // Transparent ytInitialPlayerResponse trap: prunes inline cold /watch adPlacements/adSlots/playerAds
-  // BEFORE #movie_player initializes (fixes cold-load & F5 reload SABR pre-roll leaks)
+  // BEFORE #movie_player initializes and flags cold SABR reloads (VariantA) so playback starts in ~1.5s
   try {
-    let _ytInitialPlayerResponse = window.ytInitialPlayerResponse
-      ? pruneAdObject(window.ytInitialPlayerResponse)
-      : window.ytInitialPlayerResponse;
+    let _ytInitialPlayerResponse = window.ytInitialPlayerResponse;
+    if (_ytInitialPlayerResponse) {
+      inspectColdSabrPlayerResponse(_ytInitialPlayerResponse);
+      _ytInitialPlayerResponse = pruneAdObject(_ytInitialPlayerResponse);
+      tryColdSabrReload();
+    }
     const ytPlayerDesc = Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse');
     if (!ytPlayerDesc || ytPlayerDesc.configurable !== false) {
       Object.defineProperty(window, 'ytInitialPlayerResponse', {
@@ -537,25 +655,110 @@
           return _ytInitialPlayerResponse;
         },
         set(val) {
+          inspectColdSabrPlayerResponse(val);
           _ytInitialPlayerResponse = pruneAdObject(val);
+          tryColdSabrReload();
         }
       });
     }
   } catch (e) {}
 
+  // URL-scoped Response.prototype.text & Response.prototype.json pruning (skips get_drm_license & non-YT URLs)
   try {
     if (typeof window.Response !== 'undefined') {
       if (Response.prototype.text) {
         Response.prototype.text = new Proxy(Response.prototype.text, {
           apply(target, thisArg, args) {
-            return Reflect.apply(target, thisArg, args).then((text) => stripAdKeysFromString(text));
+            const url = thisArg?.url || '';
+            const promise = Reflect.apply(target, thisArg, args);
+            if (!isPrunableYouTubeUrl(url, true)) {
+              return promise;
+            }
+            return promise.then((text) => stripAdKeysFromString(text));
           }
         });
       }
       if (Response.prototype.json) {
         Response.prototype.json = new Proxy(Response.prototype.json, {
           apply(target, thisArg, args) {
-            return Reflect.apply(target, thisArg, args).then((data) => pruneAdObject(data));
+            const url = thisArg?.url || '';
+            const promise = Reflect.apply(target, thisArg, args);
+            if (!isPrunableYouTubeUrl(url, true)) {
+              return promise;
+            }
+            return promise.then((data) => pruneAdObject(data));
+          }
+        });
+      }
+    }
+  } catch (e) {}
+
+  // URL-scoped inbound XMLHttpRequest response pruning (covers XHR /player, ad_break, /next, /browse, /resolve_url)
+  try {
+    if (typeof window.XMLHttpRequest !== 'undefined' && window.XMLHttpRequest.prototype) {
+      const xhrUrls = new WeakMap();
+      const xhrTextCache = new WeakMap();
+
+      if (typeof window.XMLHttpRequest.prototype.open === 'function') {
+        window.XMLHttpRequest.prototype.open = new Proxy(window.XMLHttpRequest.prototype.open, {
+          apply(target, thisArg, args) {
+            try {
+              if (thisArg && typeof args[1] === 'string') {
+                xhrUrls.set(thisArg, args[1]);
+                xhrTextCache.delete(thisArg);
+              }
+            } catch (e) {}
+            return Reflect.apply(target, thisArg, args);
+          }
+        });
+      }
+
+      const respTextDesc = Object.getOwnPropertyDescriptor(window.XMLHttpRequest.prototype, 'responseText');
+      if (respTextDesc && typeof respTextDesc.get === 'function' && respTextDesc.configurable !== false) {
+        Object.defineProperty(window.XMLHttpRequest.prototype, 'responseText', {
+          configurable: true,
+          enumerable: respTextDesc.enumerable !== false,
+          get() {
+            const raw = respTextDesc.get.call(this);
+            const url = xhrUrls.get(this) || this.responseURL || '';
+            if (typeof raw !== 'string' || !isPrunableYouTubeUrl(url, false)) {
+              return raw;
+            }
+            const cached = xhrTextCache.get(this);
+            if (cached && cached.raw === raw) {
+              return cached.processed;
+            }
+            const processed = stripAdKeysFromString(raw);
+            xhrTextCache.set(this, { raw, processed });
+            return processed;
+          }
+        });
+      }
+
+      const respDesc = Object.getOwnPropertyDescriptor(window.XMLHttpRequest.prototype, 'response');
+      if (respDesc && typeof respDesc.get === 'function' && respDesc.configurable !== false) {
+        Object.defineProperty(window.XMLHttpRequest.prototype, 'response', {
+          configurable: true,
+          enumerable: respDesc.enumerable !== false,
+          get() {
+            const raw = respDesc.get.call(this);
+            const url = xhrUrls.get(this) || this.responseURL || '';
+            if (!isPrunableYouTubeUrl(url, false)) {
+              return raw;
+            }
+            if (typeof raw === 'string') {
+              const cached = xhrTextCache.get(this);
+              if (cached && cached.raw === raw) {
+                return cached.processed;
+              }
+              const processed = stripAdKeysFromString(raw);
+              xhrTextCache.set(this, { raw, processed });
+              return processed;
+            }
+            if (raw && typeof raw === 'object') {
+              return pruneAdObject(raw);
+            }
+            return raw;
           }
         });
       }
@@ -766,7 +969,9 @@
     const origStringify = window.JSON.stringify;
     const ERROR_MARKERS = ['playerErrorMessageRenderer', 'UNPLAYABLE'];
 
-    // JSON.parse Proxy (handles Shorts ads, initial ad pruning, and strategy rotation on UNPLAYABLE)
+    // Anti-Canary JSON.parse Proxy:
+    // NEVER calls pruneAdObject() here so YouTube's 5.00s _.JYo / _.zB$ synthetic canaries
+    // (61,773B fuzzed Array canary + 328B/96B boolean canaries) pass byte-for-byte untouched!
     window.JSON.parse = new Proxy(window.JSON.parse, {
       apply(target, thisArg, args) {
         let parsed = Reflect.apply(target, thisArg, args);
@@ -778,16 +983,27 @@
             return parsed;
           }
 
-          pruneAdObject(parsed);
-
           if (!isShortsOrTv() && currentStrategy !== S_NONE && (parsed.responseContext || parsed.playabilityStatus)) {
-            const serialized = origStringify(parsed);
-            if (ERROR_MARKERS.some((m) => serialized.includes(m)) && !serialized.includes('CONTENT_CHECK_REQUIRED')) {
-              const idx = STRATEGIES.indexOf(currentStrategy);
-              setStrategy(idx < 0 ? S_NONE : STRATEGIES[idx + 1] ?? S_NONE);
-              return parsed;
+            const vidId = typeof parsed.videoDetails?.videoId === 'string' ? parsed.videoDetails.videoId : '';
+            const hasRealVideoId = REAL_VIDEO_ID_REGEX.test(vidId);
+            const isFuzzedCanary = Boolean(vidId) && !hasRealVideoId;
+
+            if (!isFuzzedCanary && parsed.playabilityStatus) {
+              const pStatus = parsed.playabilityStatus.status;
+              if (
+                pStatus !== 'CONTENT_CHECK_REQUIRED' &&
+                (pStatus === 'UNPLAYABLE' ||
+                  Boolean(parsed.playabilityStatus?.errorScreen?.playerErrorMessageRenderer) ||
+                  (hasRealVideoId &&
+                    ERROR_MARKERS.some((m) => origStringify(parsed.playabilityStatus).includes(m))))
+              ) {
+                const idx = STRATEGIES.indexOf(currentStrategy);
+                setStrategy(idx < 0 ? S_NONE : STRATEGIES[idx + 1] ?? S_NONE);
+                return parsed;
+              }
             }
-            if (isWatchPlaybackContext()) {
+
+            if (isWatchPlaybackContext() && hasRealVideoId) {
               if (parsed.playerConfig?.audioConfig?.muteOnStart) {
                 delete parsed.playerConfig.audioConfig.muteOnStart;
                 if (parsed.messages?.[0]?.youThereRenderer) {
@@ -798,7 +1014,7 @@
                 delete parsed.audioConfig.muteOnStart;
               }
             }
-            if (currentStrategy === S_ADTYPE && parsed.playerConfig?.granularVariableSpeedConfig) {
+            if (currentStrategy === S_ADTYPE && hasRealVideoId && parsed.playerConfig?.granularVariableSpeedConfig) {
               parsed.playerConfig.granularVariableSpeedConfig.maximumPlaybackRate = 200;
               parsed.playerConfig.granularVariableSpeedConfig.minimumPlaybackRate = 25;
             }
@@ -816,7 +1032,7 @@
           try {
             let str = args[0];
             if (typeof str === 'string' && (str.includes('"contentPlaybackContext"') || str.includes('"adSignalsInfo"'))) {
-              const obj = JSON.parse(str);
+              const obj = origJsonParse(str);
               if (obj?.context?.client) {
                 if (obj.playbackContext) patchOutboundRequest(obj, obj.playbackContext, currentStrategy);
                 if (obj.playerRequest) patchOutboundRequest(obj, obj.playerRequest.playbackContext, currentStrategy);
@@ -858,7 +1074,7 @@
             let body = args[1]?.body;
             if (typeof url === 'string' && url.includes('youtubei') && !isShortsOrTv() && typeof body === 'string') {
               if (body.includes('"contentPlaybackContext"') || body.includes('"adSignalsInfo"')) {
-                const obj = JSON.parse(body);
+                const obj = origJsonParse(body);
                 if (obj?.context?.client) {
                   if (obj.playbackContext) patchOutboundRequest(obj, obj.playbackContext, currentStrategy);
                   if (obj.playerRequest) patchOutboundRequest(obj, obj.playerRequest.playbackContext, currentStrategy);
@@ -882,7 +1098,7 @@
               const isArr = Array.isArray(payload);
               const str = isArr ? payload[0] : payload;
               if (typeof str === 'string' && (str.includes('"contentPlaybackContext"') || str.includes('"adSignalsInfo"'))) {
-                const obj = JSON.parse(str);
+                const obj = origJsonParse(str);
                 if (obj?.context?.client) {
                   if (obj.playbackContext) patchOutboundRequest(obj, obj.playbackContext, currentStrategy);
                   if (obj.playerRequest) patchOutboundRequest(obj, obj.playerRequest.playbackContext, currentStrategy);
@@ -936,9 +1152,74 @@
       reloadPlayerVideo(player, targetInfo);
     };
 
+    const stalledRecoveredVids = new Set();
+    let stallTimer = null;
+    let stallTargetVid = null;
+
+    const clearStallTimer = () => {
+      if (stallTimer) {
+        clearTimeout(stallTimer);
+        stallTimer = null;
+      }
+      stallTargetVid = null;
+    };
+
+    const isPlayerStalledAtZero = (player) => {
+      try {
+        const pState = typeof player.getPlayerState === 'function' ? player.getPlayerState() : null;
+        if (pState !== 3 && pState !== -1) return false;
+        const video = player.querySelector?.('video.html5-main-video') || player.querySelector?.('video');
+        if (video && (video.currentTime > 0 || video.readyState > 0)) {
+          return false;
+        }
+        const stats = typeof player.getStatsForNerds === 'function' ? player.getStatsForNerds() : null;
+        if (stats && stats.buffer_health_seconds && stats.buffer_health_seconds !== '0.00 s') {
+          return false;
+        }
+        return true;
+      } catch (e) {
+        return false;
+      }
+    };
+
+    const scheduleStallFallback = (player, vidId) => {
+      if (location.pathname !== '/watch') return;
+      if (!vidId || stalledRecoveredVids.has(vidId) || coldSabrReloadedVids.has(vidId)) return;
+      if (!isPlayerStalledAtZero(player)) {
+        if (stallTargetVid === vidId) clearStallTimer();
+        return;
+      }
+      if (stallTimer && stallTargetVid === vidId) return;
+      clearStallTimer();
+      stallTargetVid = vidId;
+      stallTimer = setTimeout(() => {
+        stallTimer = null;
+        try {
+          if (location.pathname !== '/watch') return;
+          const activeVid = new URLSearchParams(location.search).get('v');
+          if (!activeVid || activeVid !== vidId || stalledRecoveredVids.has(vidId)) return;
+          const mp = document.getElementById('movie_player');
+          if (!mp || typeof mp.loadVideoById !== 'function') return;
+          if (typeof mp.closest === 'function' && mp.closest('ytd-watch-flexy[hidden], [hidden]')) return;
+          if (document.querySelector?.(SEL_AGE_GATE)) return;
+          const status = mp.getPlayerResponse?.()?.playabilityStatus?.status;
+          if (status === 'LOGIN_REQUIRED' || status === 'CONTENT_CHECK_REQUIRED') return;
+          if (!isPlayerStalledAtZero(mp)) return;
+
+          stalledRecoveredVids.add(vidId);
+          const startSec = parseStartTimeSeconds();
+          mp.loadVideoById(vidId, startSec);
+          emitMainLog('Recovered stalled 0:00 SABR stream via clean reload', { videoId: vidId, startSec });
+        } catch (e) {}
+      }, 3000);
+    };
+
     const checkAndRecoverPlayer = () => {
       // Never trigger player recovery on homepage (/) or against a retained hidden watch container
-      if (location.pathname !== '/watch' && !isEmbed()) return;
+      if (location.pathname !== '/watch' && !isEmbed()) {
+        clearStallTimer();
+        return;
+      }
 
       const player = document.getElementById('movie_player');
       if (!player) return;
@@ -952,6 +1233,12 @@
       if (!vidId) return;
 
       trackVideoChange({ videoId: vidId });
+
+      // Immediate 1-shot cold SABR reload (VariantA) before waiting for any stall
+      if (tryColdSabrReload()) {
+        return;
+      }
+
       const playerResp = player?.getPlayerResponse?.();
 
       // Always unhide player container if YouTube added [player-unavailable] due to adblock check
@@ -980,15 +1267,33 @@
       const vData = player.getVideoData?.();
       if ((errScreen || flexUnavailable || ytpErr) && vData?.errorCode != null) {
         if ((isEmbed() && !playerResp) || (currentStrategy === S_NONE && recoveredVideos.has(vidId))) return;
-        const tParam = new URLSearchParams(location.search).get('t');
+        const tParam = parseStartTimeSeconds();
         const curVid = vData?.video_id;
-        const rawTime = tParam ?? (curVid === vidId ? player?.getCurrentTime?.() : 0);
+        const rawTime = tParam || (curVid === vidId ? player?.getCurrentTime?.() : 0);
         handleUnavailableRecovery(player, {
           videoId: vidId,
           timeInSeconds: parseInt(rawTime, 10) || 0
         });
+        return;
       }
+
+      // Belt-and-suspenders 1-shot 3s 0:00 stall recovery on /watch
+      scheduleStallFallback(player, vidId);
     };
+
+    try {
+      window.addEventListener('yt-player-updated', tryColdSabrReload, { passive: true });
+      const scheduleColdReloadCheck = () => {
+        if (!tryColdSabrReload() && coldSabrReloadVid) {
+          setTimeout(tryColdSabrReload, 500);
+        }
+      };
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', scheduleColdReloadCheck, { once: true });
+      } else {
+        scheduleColdReloadCheck();
+      }
+    } catch (e) {}
 
     new MutationObserver(checkAndRecoverPlayer).observe(document.documentElement, {
       attributes: true,
