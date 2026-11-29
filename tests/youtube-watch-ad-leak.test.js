@@ -935,6 +935,143 @@ async function runYouTubeWatchAdLeakTests() {
     }
   });
 
+  // W.8 SPA /youtubei/v1/get_watch Nested playerResponse muteOnStart Stripping (#65/#67)
+  await test('W.8 SPA /youtubei/v1/get_watch nested playerResponse strips muteOnStart on watch/SPA nav while preserving homepage & fuzzed canary', () => {
+    const getWatchChunk = JSON.stringify({
+      responseContext: { serviceTrackingParams: [] },
+      playerResponse: {
+        videoDetails: { videoId: 'GOSO604Hhgg' },
+        playerConfig: { audioConfig: { muteOnStart: true } },
+        audioConfig: { muteOnStart: true }
+      },
+      responseType: 'SUB_STREAM_RESPONSE_TYPE_PLAYER'
+    });
+
+    // 1) SPA navigation from homepage / (yt-navigate-start with endpoint.watchEndpoint before pathname flips)
+    {
+      const { sandbox, cleanup } = createWatchSandbox({
+        href: 'https://www.youtube.com/',
+        pathname: '/',
+        search: ''
+      });
+      try {
+        vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
+
+        sandbox.dispatchEvent(
+          new sandbox.CustomEvent('yt-navigate-start', {
+            detail: {
+              endpoint: {
+                watchEndpoint: { videoId: 'GOSO604Hhgg' },
+                commandMetadata: { webCommandMetadata: { url: '/watch?v=GOSO604Hhgg' } }
+              }
+            }
+          })
+        );
+
+        const parsed = sandbox.JSON.parse(getWatchChunk);
+        assert.strictEqual(
+          parsed.playerResponse.playerConfig?.audioConfig?.muteOnStart,
+          undefined,
+          'SPA get_watch nested playerResponse.playerConfig.audioConfig.muteOnStart must be stripped after endpoint watchEndpoint nav'
+        );
+        assert.strictEqual(
+          parsed.playerResponse.audioConfig?.muteOnStart,
+          undefined,
+          'SPA get_watch nested playerResponse.audioConfig.muteOnStart must be stripped after endpoint watchEndpoint nav'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+
+    // 2) Already on /watch?v=GOSO604Hhgg
+    {
+      const { sandbox, cleanup } = createWatchSandbox({
+        href: 'https://www.youtube.com/watch?v=GOSO604Hhgg',
+        pathname: '/watch',
+        search: '?v=GOSO604Hhgg'
+      });
+      try {
+        vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
+
+        const parsed = sandbox.JSON.parse(getWatchChunk);
+        assert.strictEqual(
+          parsed.playerResponse.playerConfig?.audioConfig?.muteOnStart,
+          undefined,
+          '/watch get_watch nested playerConfig.audioConfig.muteOnStart must be stripped'
+        );
+        assert.strictEqual(
+          parsed.playerResponse.audioConfig?.muteOnStart,
+          undefined,
+          '/watch get_watch nested audioConfig.muteOnStart must be stripped'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+
+    // 3) Homepage / without watch navigation -> MUST PRESERVE muteOnStart: true
+    {
+      const { sandbox, cleanup } = createWatchSandbox({
+        href: 'https://www.youtube.com/',
+        pathname: '/',
+        search: ''
+      });
+      try {
+        vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
+
+        const parsed = sandbox.JSON.parse(getWatchChunk);
+        assert.strictEqual(
+          parsed.playerResponse.playerConfig?.audioConfig?.muteOnStart,
+          true,
+          'Homepage / without watch nav must PRESERVE nested playerConfig.audioConfig.muteOnStart: true'
+        );
+        assert.strictEqual(
+          parsed.playerResponse.audioConfig?.muteOnStart,
+          true,
+          'Homepage / without watch nav must PRESERVE nested audioConfig.muteOnStart: true'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+
+    // 4) Nested playerResponse with 2-char fuzzed canary videoId: "ux" on /watch -> MUST NOT mutate
+    {
+      const { sandbox, cleanup } = createWatchSandbox({
+        href: 'https://www.youtube.com/watch?v=GOSO604Hhgg',
+        pathname: '/watch',
+        search: '?v=GOSO604Hhgg'
+      });
+      try {
+        vm.runInNewContext(ytMainWorldCode, sandbox, { filename: 'youtube_main_world.js' });
+
+        const canaryChunk = JSON.stringify({
+          responseContext: { serviceTrackingParams: [] },
+          playerResponse: {
+            videoDetails: { videoId: 'ux' },
+            playerConfig: { audioConfig: { muteOnStart: true } },
+            audioConfig: { muteOnStart: true }
+          },
+          responseType: 'SUB_STREAM_RESPONSE_TYPE_PLAYER'
+        });
+        const parsed = sandbox.JSON.parse(canaryChunk);
+        assert.strictEqual(
+          parsed.playerResponse.playerConfig?.audioConfig?.muteOnStart,
+          true,
+          '2-char fuzzed canary videoId:"ux" nested playerResponse must NOT be mutated!'
+        );
+        assert.strictEqual(
+          parsed.playerResponse.audioConfig?.muteOnStart,
+          true,
+          '2-char fuzzed canary videoId:"ux" nested audioConfig must NOT be mutated!'
+        );
+      } finally {
+        cleanup();
+      }
+    }
+  });
+
   console.log(`\nYouTube Watch Ad Leak Test Result: ${passed} passed, ${failed} failed.\n`);
   if (failed > 0) {
     throw new Error(`${failed} YouTube watch ad leak test(s) failed`);
