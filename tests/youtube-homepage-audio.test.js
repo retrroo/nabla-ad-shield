@@ -26,6 +26,12 @@ const FIXTURE_PATH = path.join(ROOT, 'tests/fixtures/youtube-homepage-ad.html');
 const ytShieldCode = fs.readFileSync(YT_SHIELD_PATH, 'utf8');
 const ytMainWorldCode = fs.readFileSync(YT_MAIN_WORLD_PATH, 'utf8');
 
+const HOST_JSON_PARSE = JSON.parse;
+const HOST_JSON_STRINGIFY = JSON.stringify;
+const HOST_PROMISE_THEN = Promise.prototype.then;
+const HOST_ARRAY_PUSH = Array.prototype.push;
+const HOST_TEXT_ENCODE = TextEncoder.prototype.encode;
+
 function createYouTubeSandbox({
   href = 'https://www.youtube.com/',
   pathname = '/',
@@ -345,7 +351,7 @@ function createYouTubeSandbox({
       return Promise.resolve(this._body);
     }
     json() {
-      return Promise.resolve(JSON.parse(this._body));
+      return Promise.resolve(HOST_JSON_PARSE(this._body));
     }
   }
 
@@ -429,7 +435,7 @@ function createYouTubeSandbox({
     },
     performance: { now: () => Date.now() },
     Promise,
-    JSON,
+    JSON: { parse: HOST_JSON_PARSE, stringify: HOST_JSON_STRINGIFY },
     Array,
     TextEncoder,
     Request: function MockRequest(u, init) { this.url = u; this.init = init; },
@@ -470,6 +476,9 @@ function createYouTubeSandbox({
     for (const id of intervals) clearInterval(id);
     timers.clear();
     intervals.clear();
+    Promise.prototype.then = HOST_PROMISE_THEN;
+    Array.prototype.push = HOST_ARRAY_PUSH;
+    TextEncoder.prototype.encode = HOST_TEXT_ENCODE;
   }
 
   function createPlayerWithVideo({ id = '', videoId = '', muted = true, paused = false, adShowing = false } = {}) {

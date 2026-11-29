@@ -25,6 +25,12 @@ const YT_MAIN_WORLD_PATH = path.join(ROOT, 'scripts/youtube_main_world.js');
 const ytShieldCode = fs.readFileSync(YT_SHIELD_PATH, 'utf8');
 const ytMainWorldCode = fs.readFileSync(YT_MAIN_WORLD_PATH, 'utf8');
 
+const HOST_JSON_PARSE = JSON.parse;
+const HOST_JSON_STRINGIFY = JSON.stringify;
+const HOST_PROMISE_THEN = Promise.prototype.then;
+const HOST_ARRAY_PUSH = Array.prototype.push;
+const HOST_TEXT_ENCODE = TextEncoder.prototype.encode;
+
 const BOOLEAN_HONEYPOT_CANARY =
   '{"adPlacements":true,"playerAds":true,"playerResponse":{"adPlacements":true,"playerAds":true,"playerConfig": {"audioConfig": {}, "streamSelectionConfig": {}, "webPlayerConfig": {"webPlayerActionsPorting": {}}}},"playerConfig": {"audioConfig": {}, "streamSelectionConfig": {}, "webPlayerConfig": {"webPlayerActionsPorting": {}}}}';
 
@@ -362,7 +368,7 @@ function createWatchSandbox({
       return Promise.resolve(this._body);
     }
     json() {
-      return Promise.resolve(JSON.parse(this._body));
+      return Promise.resolve(HOST_JSON_PARSE(this._body));
     }
   }
 
@@ -459,7 +465,7 @@ function createWatchSandbox({
     },
     performance: { now: () => Date.now() },
     Promise,
-    JSON,
+    JSON: { parse: HOST_JSON_PARSE, stringify: HOST_JSON_STRINGIFY },
     Array,
     TextEncoder,
     Request: function MockRequest(u, init) { this.url = u; this.init = init; },
@@ -499,6 +505,9 @@ function createWatchSandbox({
     for (const id of intervals) clearInterval(id);
     timers.clear();
     intervals.clear();
+    Promise.prototype.then = HOST_PROMISE_THEN;
+    Array.prototype.push = HOST_ARRAY_PUSH;
+    TextEncoder.prototype.encode = HOST_TEXT_ENCODE;
   }
 
   return { sandbox, doc, mainLogs, cleanup };
