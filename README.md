@@ -10,8 +10,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/retrroo/nabla-ad-shield/releases/latest/download/nabla-ad-shield.zip">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_DOWNLOAD-Shield_by_Nablai_(Latest_ZIP)-FFFFFF?style=for-the-badge&logoColor=000000&labelColor=050505" alt="Download Shield by Nablai" />
+  <a href="https://chromewebstore.google.com/detail/shield-by-nablai/nehfmclmoagiibkajabkojlpjllccofh">
+    <img src="https://img.shields.io/badge/ADD_TO_CHROME-Shield_by_Nablai_(Web_Store)-FFFFFF?style=for-the-badge&logo=googlechrome&logoColor=FFFFFF&labelColor=050505" alt="Add Shield by Nablai to Chrome" />
   </a>
 </p>
 
@@ -24,29 +24,22 @@
 
 ---
 
-## ⚡ 15-Second Quick Install Guide
+## ⚡ Quick Install Guide
 
-You do not need to compile or build anything. You can install Nabla into Google Chrome, Brave, Edge, or any Chromium browser in 4 simple steps:
+Install **Shield by Nablai** directly from the Chrome Web Store in Google Chrome, Brave, Edge, Opera, or any Chromium browser:
 
-### [👉 Click Here to Download `nabla-ad-shield.zip`](https://github.com/retrroo/nabla-ad-shield/releases/latest/download/nabla-ad-shield.zip)
+### [👉 Install Shield by Nablai on the Chrome Web Store](https://chromewebstore.google.com/detail/shield-by-nablai/nehfmclmoagiibkajabkojlpjllccofh)
 
-1. **Download & Extract**:
-   * Click the download button above to get `nabla-ad-shield.zip`.
-   * Unzip / extract the downloaded zip file into a folder on your computer (for example: `Downloads\nabla-ad-shield`).
+1. **Open the Chrome Web Store Listing**:
+   * Click the button or link above to open **Shield by Nablai** on the Chrome Web Store.
 
-2. **Open Extensions Page in Chrome**:
-   * In Google Chrome, type or paste this into your address bar and press Enter:
-     ```text
-     chrome://extensions
-     ```
+2. **Add to Chrome**:
+   * Click **"Add to Chrome"** and confirm by clicking **"Add extension"**.
 
-3. **Enable Developer Mode**:
-   * In the top-right corner of the Extensions page, toggle the switch that says **Developer mode** to **ON**.
+3. **Initialize Protection**:
+   * **Done!** The monochrome Onboarding screen will launch automatically. Check the policy box, click **"Initialize Protection"**, and enjoy pure, uninterrupted browsing.
 
-4. **Load Unpacked**:
-   * Click the **"Load unpacked"** button in the top-left toolbar.
-   * Select the unzipped folder containing `manifest.json`.
-   * **Done!** The monochrome Onboarding screen will launch. Check the policy box, click **"Initialize Protection"**, and enjoy pure, uninterrupted browsing.
+*Note: Automatic updates are handled directly by the Chrome Web Store—no manual ZIP downloads or Developer Mode required.*
 
 ---
 
